@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Moonwell Remedies</title>
+<meta name="theme-color" content="#26413c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Moonwell">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" href="./icons/icon-192.png">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="world-ui"></div>
+<div id="hud">
+  <div class="pill" id="coins">🪙 <b>0</b></div>
+  <div class="pill small" id="tonics">🧪 <b>0/30</b></div>
+</div>
+<button id="menuBtn" aria-label="Menu">☰</button>
+<div id="menu" hidden>
+  <div class="card">
+    <h2>Moonwell Remedies</h2>
+    <p>Drag anywhere to walk. Cut herbs, collect tonics from the cauldron, stock the counter, grab your coins, then stand still on a pad to pay.</p>
+    <button id="soundBtn">Sound: on</button>
+    <button id="resetBtn">Start over</button>
+    <button id="closeBtn">Keep playing</button>
+  </div>
+</div>
+<div id="joy" hidden><div id="knob"></div></div>
+<div id="toast" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
