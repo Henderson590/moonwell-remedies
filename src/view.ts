@@ -1,90 +1,67 @@
 import * as THREE from 'three';
-import { CONFIG as C, CROPS, MAP, pickupPoint, type Crop } from './config';
-import { activePads, carried, carryLimit, cropOpen, cutRadius, has, type State, type Actor, type Ev } from './sim';
+import { CONFIG as C, CROPS, FIELDS, MAP, perCrop, pickupPoint, type Crop } from './config';
+import { activePads, carried, carryLimit, cropOpen, crateX, has, type State, type Actor, type Ev } from './sim';
+import { buildScenery } from './scenery';
 import * as M from './models';
 
 type V = { x: number; z: number };
+export const short = (n: number) => n < 10000 ? String(n) : n < 1e6 ? +(n / 1000).toFixed(1) + 'K' : +(n / 1e6).toFixed(2) + 'M';
+const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+
 export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: State) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x6f9e57);
-  scene.fog = new THREE.Fog(0x6f9e57, 30, 48);
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 80);
-  scene.add(new THREE.HemisphereLight(0xfff6e0, 0x4a6b4a, 2.1));
-  const sun = new THREE.DirectionalLight(0xfff0d0, 1.5);
-  sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 45 });
+  scene.background = new THREE.Color(0xa8dc86);
+  scene.fog = new THREE.Fog(0xa8dc86, 30, 55);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 90);
+  scene.add(new THREE.HemisphereLight(0xdcefff, 0x7a9a58, 1.7));
+  const sun = new THREE.DirectionalLight(0xffe6b8, 2.1);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1536, 1536);
+  sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03;
+  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 16, bottom: -16, near: 1, far: 50 });
   scene.add(sun, sun.target);
   const add = <T extends THREE.Object3D>(o: T, x = 0, y = 0, z = 0) => { o.position.set(x, y, z); scene.add(o); return o; };
-  const flat = (w: number, d: number, color: number, x: number, z: number, y = 0.001) => {
+  const flat = (w: number, d: number, color: number, x: number, z: number, y: number) => {
     const p = add(new THREE.Mesh(new THREE.PlaneGeometry(w, d), M.mat(color)), x, y, z);
     p.rotation.x = -Math.PI / 2; p.receiveShadow = true; return p;
   };
+  const { gates } = buildScenery(scene);
 
-  // --- ground, path, forest
-  flat(90, 80, 0x84b866, 0, -2, -0.01);
-  flat(36, 1.9, 0xc9bfa6, 0, 1.7);
-  flat(2.4, 12, 0xc9bfa6, 0, 10, 0.002);
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 70; i++) flat(0.5 + rnd() * 0.5, 0.4 + rnd() * 0.3, 0xb3a98f, -17.5 + i * 0.5 + rnd() * 0.3, 1.2 + rnd() * 1.1, 0.004);
-  const trunk = M.cyl(0.18, 0.24, 0.8, 6), crown = M.cone(1.05, 2.3, 8);
-  const tree = (x: number, z: number) => {
-    const s = 0.8 + rnd() * 0.6, g = new THREE.Group();
-    g.add(M.mesh(trunk, 0x6b4a30, 0, 0.4, 0, false), M.mesh(crown, rnd() < 0.5 ? 0x2f6b45 : 0x3d7f4c, 0, 1.8, 0, false));
-    g.scale.setScalar(s); add(g, x + rnd() - 0.5, 0, z + rnd() - 0.5);
+  // --- crops, swaying in the breeze
+  const wind = { value: 0 };
+  const plantMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: M.toonRamp, side: THREE.DoubleSide });
+  plantMat.onBeforeCompile = shader => {
+    shader.uniforms.uTime = wind;
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+      vec4 root = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+      transformed.x += sin(uTime * 1.8 + root.x * 0.7 + root.z * 0.9) * transformed.y * transformed.y * 0.16;`);
   };
-  for (let x = -22; x <= 22; x += 1.7) { tree(x, -19.8); tree(x + 0.8, -21.8); if (Math.abs(x) > 3) tree(x, 16.5); }
-  for (let z = -18; z <= 15; z += 1.8) { tree(-20.6, z); tree(20.6, z); }
-
-  // --- fields and fences
-  const gates: Partial<Record<Crop, THREE.Group>> = {};
-  for (const c of CROPS) {
-    const f = MAP.fields[c], w = f.x1 - f.x0, d = f.z1 - f.z0, mid = (f.x0 + f.x1) / 2;
-    flat(w, d, 0x8a6040, mid, (f.z0 + f.z1) / 2, 0.006);
-    for (let x = f.x0 + 0.8; x < f.x1; x += 0.8) flat(0.12, d - 0.3, 0x744e33, x, (f.z0 + f.z1) / 2, 0.008);
-    const run = (x0: number, z0: number, x1: number, z1: number) => {
-      const len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(len / 1.1));
-      for (let i = 0; i <= n; i++) add(M.mesh(M.box(0.18, 0.75, 0.18), 0xb98a55), x0 + ((x1 - x0) * i) / n, 0.37, z0 + ((z1 - z0) * i) / n);
-      for (const y of [0.3, 0.58]) add(M.mesh(M.box(x0 === x1 ? 0.08 : len, 0.1, z0 === z1 ? 0.08 : len), 0xd1a46c), (x0 + x1) / 2, y, (z0 + z1) / 2);
-    };
-    run(f.x0, f.z0, f.x1, f.z0); run(f.x0, f.z0, f.x0, f.z1); run(f.x1, f.z0, f.x1, f.z1);
-    run(f.x0, f.z1, mid - MAP.gateHalf, f.z1); run(mid + MAP.gateHalf, f.z1, f.x1, f.z1);
-    if (c !== 'green') {
-      const g = new THREE.Group();
-      for (const y of [0.3, 0.6]) g.add(M.mesh(M.box(MAP.gateHalf * 2, 0.14, 0.12), 0x8a5a36, 0, y, 0));
-      for (let i = -3; i <= 3; i++) g.add(M.mesh(M.box(0.14, 0.8, 0.14), 0x8a5a36, i * 0.45, 0.4, 0));
-      gates[c] = add(g, mid, 0, f.z1);
-    }
-  }
-  // arrow signs toward the side fields
-  for (const [x, dir, c] of [[-4.6, -1, 'red'], [6.2, 1, 'gold']] as const) {
-    add(M.mesh(M.box(0.14, 0.9, 0.14), 0x7a5233), x, 0.45, 0.7);
-    add(M.mesh(M.box(0.9, 0.42, 0.1), 0xe3c08a), x, 1.0, 0.7);
-    const tip = add(M.mesh(M.cone(0.33, 0.45, 3), 0xe3c08a), x + dir * 0.66, 1.0, 0.7); tip.rotation.z = -dir * Math.PI / 2;
-    add(M.mesh(M.ball(0.14, 8), M.TONIC_COLOR[c]), x, 1.0, 0.82);
-  }
-
-  // --- plants (instanced per crop)
-  const plantMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const plantSets = CROPS.map(crop => {
-    const list = state.plants.filter(p => p.crop === crop);
-    const im = new THREE.InstancedMesh(M.plantGeometry(crop), plantMat, list.length);
-    im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
-    return { im, list, scale: new Float32Array(list.length).fill(-1) };
-  });
   const dummy = new THREE.Object3D();
+  const plantSets = CROPS.map(crop => {
+    const list = state.plants[crop];
+    const im = new THREE.InstancedMesh(M.plantGeometry(crop), plantMat, list.length);
+    im.receiveShadow = true; scene.add(im);
+    list.forEach((p, i) => { dummy.position.set(p.x, 0, p.z); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); });
+    im.computeBoundingSphere();
+    return { crop, im, list, scale: new Float32Array(list.length).fill(-1) };
+  });
   function updatePlants() {
     for (const set of plantSets) {
+      set.im.visible = cropOpen(state, set.crop);
       let dirty = false;
       set.list.forEach((p, i) => {
         // bare stub, then grows during the last quarter of the timer
         const k = p.regrow <= 0 ? 1 : Math.max(0.12, 1 - p.regrow / (C.plants.regrow * 0.25));
         if (Math.abs(k - set.scale[i]) < 0.02 && !(k === 1 && set.scale[i] !== 1)) return;
         set.scale[i] = k; dirty = true;
-        dummy.position.set(p.x, 0, p.z); dummy.rotation.y = (i * 2.4) % 6.28;
-        dummy.scale.set(Math.max(0.35, k), k, Math.max(0.35, k)); dummy.updateMatrix(); set.im.setMatrixAt(i, dummy.matrix);
+        const size = 0.95 + ((i * 7) % 5) * 0.05;
+        dummy.position.set(p.x + ((i * 13) % 7 - 3) * 0.02, 0, p.z + ((i * 11) % 7 - 3) * 0.02); dummy.rotation.y = (i * 2.4) % 6.28;
+        dummy.scale.set(Math.max(0.35, k) * size, k * size, Math.max(0.35, k) * size); dummy.updateMatrix(); set.im.setMatrixAt(i, dummy.matrix);
       });
       if (dirty) set.im.instanceMatrix.needsUpdate = true;
     }
@@ -92,57 +69,74 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
 
   // --- stations
   const cauldrons = CROPS.map(c => {
-    const k = MAP.cauldron[c], g = add(M.cauldron(c), k.x, 0, k.z);
+    const k = MAP.cauldron[c], g = add(M.cauldron(c), k.x, 0, k.z), extras = new THREE.Group();
+    scene.add(extras);
+    const put = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number) => { o.position.set(x, y, z); extras.add(o); return o; };
     const pick = pickupPoint(c);
-    const ring = flat(1.5, 1.5, 0xf4e7c0, pick.x, pick.z, 0.012);
-    const mark = add(M.tonic(c), pick.x, 0.05, pick.z);
-    const stack = Array.from({ length: 24 }, (_, i) => add(M.tonic(c), k.x + 1.1 + (i % 3) * 0.33, 0.5 + Math.floor(i / 6) * 0.3, k.z - 0.2 + (Math.floor(i / 3) % 2) * 0.35));
-    const herbs = Array.from({ length: 16 }, (_, i) => add(M.mesh(M.ball(0.17, 6), c === 'green' ? 0x6cc85a : c === 'red' ? 0xe0393f : 0xf4eedc), k.x - 1.85 + (i % 4) * 0.24, 0.68 + Math.floor(i / 8) * 0.22, k.z - 0.2 + (Math.floor(i / 4) % 2) * 0.35));
-    return { g, ring, mark, stack, herbs };
+    const ring = put(M.mesh(M.torus(0.72, 0.06).clone().rotateX(Math.PI / 2), 0xfff1b8, 0, 0, 0, false, 0.4), pick.x, 0.05, pick.z);
+    const mark = put(M.tonic(c), pick.x, 0.3, pick.z);
+    const stack = Array.from({ length: 18 }, (_, i) => put(M.tonic(c), k.x + 1.12 + (i % 3) * 0.33, 0.5 + Math.floor(i / 6) * 0.31, k.z - 0.2 + (Math.floor(i / 3) % 2) * 0.36));
+    const herbs = Array.from({ length: 12 }, (_, i) => put(M.mesh(M.lump(0.16), FIELDS[c].color, 0, 0, 0, false), k.x - 1.83 + (i % 4) * 0.25, 0.7 + Math.floor(i / 8) * 0.2, k.z - 0.2 + (Math.floor(i / 4) % 2) * 0.36));
+    return { g, extras, ring, mark, stack, herbs };
   });
-  const k = MAP.counter;
-  add(M.mesh(M.box(k.halfW * 2, 0.85, k.halfD * 2), 0xa8744a), k.x, 0.42, k.z).receiveShadow = true;
-  add(M.mesh(M.box(k.halfW * 2 + 0.2, 0.14, k.halfD * 2 + 0.15), 0xe3c08a), k.x, 0.92, k.z);
-  const crateStacks = CROPS.map((c, ci) => {
-    const x = k.x - 1.4 + ci * 1.4;
-    add(M.mesh(M.box(1.1, 0.16, 0.9), 0x7a5233), x, 1.06, k.z);
-    return Array.from({ length: 24 }, (_, i) => add(M.tonic(c), x - 0.33 + (i % 3) * 0.33, 1.24 + Math.floor(i / 6) * 0.27, k.z - 0.18 + (Math.floor(i / 3) % 2) * 0.36));
+  const k = MAP.counter, counterBody = new THREE.Group();
+  const part = (o: THREE.Object3D, x: number, y: number, z: number) => { o.position.set(x, y, z); counterBody.add(o); };
+  part(M.mesh(M.soft(k.halfW * 2, 0.82, k.halfD * 2, 0.12), 0xb87a48), k.x, 0.41, k.z);
+  part(M.mesh(M.soft(k.halfW * 2 + 0.3, 0.16, k.halfD * 2 + 0.2, 0.07), 0xf0cf94), k.x, 0.91, k.z);
+  for (let i = 0; i < 16; i++) part(M.mesh(M.soft(0.5, 0.45, 0.06, 0.03), i % 2 ? 0xfff3da : 0xe8605c), k.x - 3.75 + i * 0.5, 0.6, k.z + k.halfD + 0.02);
+  scene.add(M.bake(counterBody));
+  const crateStacks = CROPS.map(c => {
+    const x = crateX(c), g = new THREE.Group(); scene.add(g);
+    const put = <T extends THREE.Object3D>(o: T, px: number, y: number, z: number) => { o.position.set(px, y, z); g.add(o); return o; };
+    put(M.mesh(M.soft(0.74, 0.18, 0.9, 0.05), 0x8a5a36), x, 1.07, k.z);
+    put(M.mesh(M.soft(0.6, 0.1, 0.06, 0.02), FIELDS[c].color), x, 1.08, k.z + 0.47);
+    const bottles = Array.from({ length: 16 }, (_, i) => put(M.tonic(c), x - 0.16 + (i % 2) * 0.32, 1.27 + Math.floor(i / 4) * 0.27, k.z - 0.19 + (Math.floor(i / 2) % 2) * 0.38));
+    return { g, bottles };
   });
-  flat(1.7, 1.3, 0xf4e7c0, MAP.deposit.x, MAP.deposit.z, 0.012);
-  add(M.mesh(M.box(1.7, 0.14, 1.4), 0x8a5a36), MAP.tray.x, 0.07, MAP.tray.z);
-  const trayCoins = Array.from({ length: 80 }, (_, i) => add(M.coin(), MAP.tray.x - 0.57 + (i % 4) * 0.38, 0.18 + Math.floor(i / 16) * 0.08, MAP.tray.z - 0.45 + (Math.floor(i / 4) % 4) * 0.3));
+  const D = MAP.deposit;
+  flat(D.halfW * 2, D.halfD * 1.6, 0xf7e6b0, D.x, D.z - 0.1, 0.02);
+  add(M.mesh(M.soft(1.75, 0.16, 1.45), 0x8a5a36), MAP.tray.x, 0.08, MAP.tray.z);
+  add(M.mesh(M.soft(1.55, 0.1, 1.25), 0xc9504a), MAP.tray.x, 0.14, MAP.tray.z);
+  const trayCoins = Array.from({ length: 80 }, (_, i) => add(M.coin(), MAP.tray.x - 0.54 + (i % 4) * 0.36, 0.22 + Math.floor(i / 16) * 0.075, MAP.tray.z - 0.42 + (Math.floor(i / 4) % 4) * 0.28));
 
   // --- characters
-  const hero = add(M.person(0x5b4a9e, { hat: 0x3a2f6b, hero: true, apron: 0xf4e7c0 }));
-  const hand = add(M.person(0x4f8fbf, { hat: 0xd9b25f }));
-  const porter = add(M.person(0xbf6a4f, { hair: 0x5a3a22, apron: 0x6a8f4f }));
-  const cashier = add(M.person(0xc46a9a, { hair: 0x2f2a28, apron: 0xf0cf52 }), MAP.tray.x - 1.1, 0, MAP.tray.z + 1.1);
+  const hero = add(M.person(0x6a55c8, { hat: 0x40317f, hero: true, apron: 0xfff1cf }));
+  const hands = perCrop(c => add(M.person(FIELDS[c].color, { hat: 0xe8c56a })));
+  const porters = [0xe0784a, 0x3f9fc0, 0x7f9f3f].map(col => ({ g: add(M.person(col, { hair: 0x5a3a22, apron: 0xfff1cf })), stack: add(new THREE.Group()) }));
+  const cashier = add(M.person(0xd864a0, { hair: 0x2f2a28, apron: 0xffd23f }), MAP.tray.x + 0.2, 0, MAP.tray.z + 1.25);
   cashier.rotation.y = Math.PI;
-  const machine = add(M.harvester());
+  const machines = perCrop(c => add(M.harvester(FIELDS[c].color)));
   const villagers = new Map<number, THREE.Group>();
-  const swingRing = add(new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })), 0, 0.12, 0);
+  const swingRing = add(new THREE.Mesh(new THREE.RingGeometry(0.84, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })), 0, 0.12, 0);
   swingRing.rotation.x = -Math.PI / 2;
   const arrow = new THREE.Group();
-  const head = M.mesh(M.cone(0.45, 0.6, 4), 0xffd23f, 0, 0, 0, false); head.rotation.x = Math.PI;
-  arrow.add(head, M.mesh(M.box(0.25, 0.5, 0.25), 0xffd23f, 0, 0.5, 0, false)); add(arrow);
+  const head = M.mesh(M.cone(0.45, 0.6, 4), 0xffd23f, 0, 0, 0, false, 0.5); head.rotation.x = Math.PI;
+  arrow.add(head, M.mesh(M.soft(0.26, 0.5, 0.26), 0xffd23f, 0, 0.5, 0, false, 0.5)); add(arrow);
+
+  // butterflies that keep the meadow alive
+  const wing = new THREE.CircleGeometry(0.13, 8).translate(0.13, 0, 0).rotateX(-Math.PI / 2);
+  const flies = [0xffffff, 0xffd23f, 0xff9ec4, 0x9fe8ff, 0xffffff, 0xffa25a].map(color => {
+    const g = add(new THREE.Group()), m = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+    const l = new THREE.Mesh(wing, m), r = new THREE.Mesh(wing, m); r.scale.x = -1; g.add(l, r);
+    return { g, l, r, x: (Math.random() - 0.5) * 12, z: (Math.random() - 0.5) * 16, p: Math.random() * 9 };
+  });
+  const puffs = Array.from({ length: 27 }, () => add(new THREE.Mesh(M.ball(0.16, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }))));
 
   // --- carried stacks
-  const backTonics = new THREE.Group(), backCoins = new THREE.Group(), porterStack = new THREE.Group();
-  scene.add(backTonics, backCoins, porterStack);
-  const pools: Record<Crop, THREE.Group[]> = { green: [], red: [], gold: [] };
+  const backTonics = add(new THREE.Group()), backCoins = add(new THREE.Group());
   function fillStack(group: THREE.Group, counts: Record<Crop, number>) {
     const key = CROPS.map(c => counts[c]).join();
     if (group.userData.key === key) return;
     group.userData.key = key; group.clear();
-    for (const c of CROPS) for (let i = 0; i < counts[c]; i++) group.add(M.tonic(c));
+    for (const c of CROPS) for (let i = 0; i < counts[c] && group.children.length < 60; i++) group.add(M.tonic(c));
   }
   function layStack(group: THREE.Group, a: Actor, t: number, cols: number, back: number, rise: number) {
     group.children.forEach((o, i) => {
       const level = Math.floor(i / cols), col = i % cols;
-      const sway = a.moving ? Math.sin(t * 9 - level * 0.45) * 0.012 * level : 0;
-      const lag = a.moving ? level * level * 0.0022 : 0;
+      const sway = a.moving ? Math.sin(t * 9 - level * 0.45) * 0.01 * level : 0;
+      const lag = a.moving ? level * level * 0.0018 : 0;
       const side = (col - (cols - 1) / 2) * 0.3;
-      o.position.set(a.x - a.dx * (back + lag) - a.dz * (side + sway), 0.6 + level * rise, a.z - a.dz * (back + lag) + a.dx * (side + sway));
+      o.position.set(a.x - a.dx * (back + lag) - a.dz * (side + sway), 0.65 + level * rise, a.z - a.dz * (back + lag) + a.dx * (side + sway));
     });
   }
 
@@ -150,25 +144,26 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
   const pads = new Map<string, ReturnType<typeof M.textPlane> & { drawn: string }>();
   function updatePads(t: number) {
     const list = activePads(state), keys = new Set(list.map(p => p.key));
-    for (const [key, v] of pads) if (!keys.has(key)) { scene.remove(v.plane); v.texture.dispose(); v.plane.geometry.dispose(); pads.delete(key); }
+    for (const [key, v] of pads) if (!keys.has(key)) { scene.remove(v.plane); v.texture.dispose(); v.plane.geometry.dispose(); (v.plane.material as THREE.Material).dispose(); pads.delete(key); }
     for (const p of list) {
       let v = pads.get(p.key);
-      if (!v) { v = { ...M.textPlane(1.9, 1.9), drawn: '' }; pads.set(p.key, v); add(v.plane, p.x, 0.03, p.z); }
+      if (!v) { v = { ...M.textPlane(1.95, 1.95, 112), drawn: '' }; pads.set(p.key, v); add(v.plane, p.x, 0.045, p.z); }
       const on = Math.hypot(state.player.x - p.x, state.player.z - p.z) < 1.05;
-      v.plane.scale.setScalar(on ? 1.08 + Math.sin(t * 8) * 0.03 : 1);
-      const stamp = `${p.cost}|${p.paid}|${on}|${p.level}`;
+      const can = state.coins >= p.cost - p.paid;
+      v.plane.scale.setScalar(on ? 1.1 + Math.sin(t * 8) * 0.03 : can ? 1 + Math.sin(t * 4) * 0.04 : 1);
+      const stamp = `${p.cost}|${p.paid}|${on}|${can}`;
       if (stamp === v.drawn) continue;
       v.drawn = stamp;
       const g = v.ctx, s = v.canvas.width;
       g.clearRect(0, 0, s, s);
-      g.beginPath(); g.roundRect(6, 6, s - 12, s - 12, 30);
-      g.fillStyle = on ? '#fff8d0' : '#f4ead0cc'; g.fill();
-      g.save(); g.clip(); g.fillStyle = '#8fd46a'; const h = ((s - 12) * p.paid) / p.cost; g.fillRect(0, s - 6 - h, s, h); g.restore();
-      g.lineWidth = 8; g.strokeStyle = on ? '#ffd23f' : '#6b5a3a'; g.setLineDash([18, 10]); g.stroke(); g.setLineDash([]);
-      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#2c3b33';
-      g.font = '64px system-ui'; g.fillText(p.icon, s / 2, s * 0.32);
-      g.font = '800 24px system-ui'; g.fillText(p.level === undefined ? p.name : `${p.name} ${p.level + 1}`, s / 2, s * 0.6);
-      g.font = '900 40px system-ui'; g.fillText(`🪙${p.cost - p.paid}`, s / 2, s * 0.8);
+      g.beginPath(); g.roundRect(8, 8, s - 16, s - 16, 44);
+      g.fillStyle = on ? '#fffbe0' : '#fff6e0ee'; g.fill();
+      g.save(); g.clip(); g.fillStyle = '#9be36e'; const h = ((s - 16) * p.paid) / p.cost; g.fillRect(0, s - 8 - h, s, h); g.restore();
+      g.lineWidth = 11; g.strokeStyle = on ? '#ffb81f' : can ? '#4cbf5a' : '#a9845a'; g.stroke();
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#3a2f2a';
+      g.font = '74px system-ui'; g.fillText(p.icon, s / 2, s * 0.31);
+      g.font = '800 27px system-ui'; g.fillText(p.level === undefined ? p.name : `${p.name} ${p.level + 1}`, s / 2, s * 0.59, s - 30);
+      g.font = '900 46px system-ui'; g.fillText(`🪙${short(p.cost - p.paid)}`, s / 2, s * 0.8, s - 30);
       v.texture.needsUpdate = true;
     }
   }
@@ -181,11 +176,12 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     return { x: ((proj.x + 1) / 2) * W, y: ((1 - proj.y) / 2) * H };
   }
   function tag(id: string, cls: string, html: string, x: number, y: number, z: number) {
+    const s = screen(x, y, z);
+    if (s.x < -60 || s.x > W + 60 || s.y < -40 || s.y > H + 60) return;
     let el = tags.get(id);
     if (!el) { el = document.createElement('div'); el.className = 'tag ' + cls; ui.appendChild(el); tags.set(id, el); }
     if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
-    const s = screen(x, y, z);
-    el.style.transform = `translate(-50%,-100%) translate(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px)`;
+    el.style.transform = `translate(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px) translate(-50%,-100%)`;
     used.add(id);
   }
 
@@ -193,12 +189,17 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
   type Fly = { o: THREE.Object3D; from: V; to: V; fromY: number; toY: number; t: number };
   const flying: Fly[] = [];
   const floats: { x: number; z: number; t: number; text: string; id: string }[] = [];
-  const leafGeo = M.box(0.14, 0.03, 0.09);
+  const leafGeo = M.soft(0.15, 0.04, 0.1, 0.02);
   const leaves: { o: THREE.Mesh; v: THREE.Vector3; t: number }[] = [];
   let ringT = 0, ringR = 1, floatId = 0;
+  const burst = (color: number, x: number, y: number, z: number, spread: number, up: number, life: number) => {
+    const o = add(M.mesh(leafGeo, color, 0, 0, 0, false), x, y, z);
+    leaves.push({ o, v: new THREE.Vector3((Math.random() - 0.5) * spread, up * (0.6 + Math.random() * 0.6), (Math.random() - 0.5) * spread), t: life });
+  };
   function handle(ev: Ev) {
+    const visible = (p: V) => Math.abs(p.x - state.player.x) < 12 && Math.abs(p.z - state.player.z) < 17;
     if (ev.type === 'fly') {
-      if (flying.length > 50) return;
+      if (flying.length > 50 || (!visible(ev.from) && !visible(ev.to))) return;
       const o = ev.item === 'coin' ? M.coin() : M.tonic(ev.item); scene.add(o);
       // live objects are kept by reference so items home in on a moving carrier
       flying.push({ o, from: { x: ev.from.x, z: ev.from.z }, to: ev.to, fromY: ev.fromY, toY: ev.toY, t: 0 });
@@ -207,24 +208,21 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
         ringT = 0.25; ringR = ev.r; swingRing.position.set(ev.x, 0.15, ev.z);
         floats.push({ x: ev.x, z: ev.z, t: 0, text: '+' + ev.n, id: 'f' + floatId++ });
       }
-      const color = ev.crop === 'green' ? 0x7ad45a : ev.crop === 'red' ? 0xe8545a : 0xf4eedc;
-      for (let i = 0; i < Math.min(8, ev.n) && leaves.length < 70; i++) {
-        const o = add(M.mesh(leafGeo, color, 0, 0, 0, false), ev.x + Math.random() - 0.5, 0.5, ev.z + Math.random() - 0.5);
-        leaves.push({ o, v: new THREE.Vector3((Math.random() - 0.5) * 4, 2 + Math.random() * 2, (Math.random() - 0.5) * 4), t: 0.6 });
-      }
+      if (visible(ev)) for (let i = 0; i < Math.min(8, ev.n) && leaves.length < 80; i++)
+        burst(FIELDS[ev.crop].color, ev.x + Math.random() - 0.5, 0.5, ev.z + Math.random() - 0.5, 4, 3, 0.6);
     } else if (ev.type === 'unlock') {
-      for (let i = 0; i < 30; i++) {
-        const o = add(M.mesh(leafGeo, [0xffd23f, 0x57d98a, 0xe8545a, 0xffffff][i % 4], 0, 0, 0, false), ev.x, 1, ev.z);
-        leaves.push({ o, v: new THREE.Vector3((Math.random() - 0.5) * 6, 3 + Math.random() * 4, (Math.random() - 0.5) * 6), t: 1.2 });
-      }
+      for (let i = 0; i < 50; i++) burst([0xffd23f, 0x57d98a, 0xee4b55, 0xffffff, 0xa46be8][i % 5], ev.x, 1, ev.z, 7, 6, 1.3);
     }
   }
 
   function place(o: THREE.Group, a: Actor, t: number) {
-    o.position.set(a.x, a.moving ? Math.abs(Math.sin(t * 11)) * 0.07 : 0, a.z);
+    o.position.set(a.x, a.moving ? Math.abs(Math.sin(t * 11)) * 0.09 : Math.sin(t * 2.5 + a.x) * 0.012, a.z);
     const want = Math.atan2(a.dx, a.dz);
     o.rotation.y += Math.atan2(Math.sin(want - o.rotation.y), Math.cos(want - o.rotation.y)) * 0.3;
-    (o.userData.legs as THREE.Mesh[] | undefined)?.forEach((l, i) => (l.position.z = a.moving ? Math.sin(t * 11 + i * Math.PI) * 0.13 : 0));
+    (o.userData.legs as THREE.Object3D[]).forEach((l, i) => (l.position.z = a.moving ? Math.sin(t * 11 + i * Math.PI) * 0.15 : 0.02));
+    (o.userData.arms as THREE.Object3D[]).forEach((l, i) => (l.rotation.x = a.moving ? Math.sin(t * 11 + i * Math.PI) * 0.8 : 0));
+    const cape = o.userData.cape as THREE.Object3D | undefined;
+    if (cape) cape.rotation.x = a.moving ? 0.55 + Math.sin(t * 14) * 0.08 : 0.18;
   }
 
   const look = new THREE.Vector3(state.player.x, 0, state.player.z);
@@ -233,75 +231,95 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     W = innerWidth; H = innerHeight;
     renderer.setSize(W, H, false);
     camera.aspect = W / H; camera.updateProjectionMatrix();
-    // keep roughly 10 world units visible across a narrow phone
+    // keep roughly 10.5 world units visible across a narrow phone
     const half = Math.tan((camera.fov * Math.PI) / 360);
-    dist = Math.max(16, 10 / (2 * half * camera.aspect));
-    (scene.fog as THREE.Fog).near = dist + 10; (scene.fog as THREE.Fog).far = dist + 30;
+    dist = Math.max(16, 10.5 / (2 * half * camera.aspect));
+    (scene.fog as THREE.Fog).near = dist + 9; (scene.fog as THREE.Fog).far = dist + 34;
   }
   addEventListener('resize', resize); resize();
 
   function guide(): V | null {
     // first-time pointer, gone after the first unlock
     if (state.unlocked.length) return null;
-    const next = C.unlocks[0];
-    if (state.coins >= next.cost - (state.paid[next.id] ?? 0)) return MAP.unlockPad;
-    if (state.tray >= 16 || (state.tray > 0 && state.coins + state.tray >= next.cost)) return MAP.tray;
+    const pad = activePads(state)[0];
+    if (state.coins >= pad.cost - pad.paid) return pad;
+    if (state.tray >= 60 || (state.tray > 0 && state.coins + state.tray >= pad.cost - pad.paid)) return MAP.tray;
     if (carried(state) >= 8 || (carried(state) > 0 && state.out.green === 0)) return MAP.deposit;
     if (state.out.green >= 8 || carried(state) > 0) return pickupPoint('green');
     const f = MAP.fields.green;
     return { x: (f.x0 + f.x1) / 2, z: f.z1 - 2 };
   }
 
+  let clock = 0, slow = 0, frames = 0, spent = 0;
   function render(dt: number) {
+    // Drop the resolution once if this phone can't hold a smooth frame rate.
+    if (slow < 1 && clock > 3) {
+      frames++; spent += dt;
+      if (spent > 4) { if (frames / spent < 40) { slow = 1; renderer.setPixelRatio(Math.min(devicePixelRatio, 1.35)); resize(); } frames = spent = 0; }
+    }
     const t = state.time, p = state.player;
+    clock += dt; wind.value = clock;
     look.lerp(proj.set(p.x, 0, p.z - 0.8), Math.min(1, dt * 8));
-    camera.position.set(look.x, dist * 0.82, look.z + dist * 0.58); camera.lookAt(look);
+    camera.position.set(look.x, dist * 0.8, look.z + dist * 0.6); camera.lookAt(look);
     camera.updateMatrixWorld();
-    sun.position.set(look.x + 8, 18, look.z + 7); sun.target.position.copy(look);
+    sun.position.set(look.x + 9, 19, look.z + 6); sun.target.position.copy(look);
     used.clear();
 
     updatePlants();
     place(hero, p, t);
-    hand.visible = !!state.hand; if (state.hand) place(hand, state.hand, t);
-    porter.visible = porterStack.visible = !!state.porter;
-    if (state.porter) { place(porter, state.porter, t); fillStack(porterStack, state.porter.load); layStack(porterStack, state.porter, t, 1, 0.45, 0.27); }
-    cashier.visible = has(state, 'cashier');
-    machine.visible = !!state.harvester;
-    if (state.harvester) {
-      const h = state.harvester; machine.position.set(h.x, 0, h.z); machine.rotation.y = h.dir > 0 ? 0 : Math.PI;
-      if (h.moving) (machine.userData.reel as THREE.Group).rotation.z -= dt * 9;
+    for (const c of CROPS) {
+      const h = state.hands[c], m = state.harvesters[c];
+      hands[c].visible = !!h; if (h) place(hands[c], h, t);
+      machines[c].visible = !!m;
+      if (m) {
+        machines[c].position.set(m.x, m.moving ? Math.sin(t * 30) * 0.012 : 0, m.z); machines[c].rotation.y = m.dir > 0 ? 0 : Math.PI;
+        if (m.moving) (machines[c].userData.reel as THREE.Group).rotation.z -= dt * 9;
+      }
+      const g = gates[c]; if (g) g.visible = !cropOpen(state, c);
     }
-    for (const c of CROPS) { const g = gates[c]; if (g) g.visible = !cropOpen(state, c); }
+    porters.forEach((v, i) => {
+      const r = state.porters[i];
+      v.g.visible = v.stack.visible = !!r;
+      if (r) { place(v.g, r, t); fillStack(v.stack, r.load); layStack(v.stack, r, t, 2, 0.48, 0.27); }
+    });
+    cashier.visible = has(state, 'cashier');
 
+    let puff = 0;
     CROPS.forEach((c, i) => {
       const v = cauldrons[i], open = cropOpen(state, c), at = MAP.cauldron[c];
-      v.g.visible = v.ring.visible = v.mark.visible = open;
-      v.stack.forEach((o, n) => (o.visible = open && n < state.out[c]));
-      v.herbs.forEach((o, n) => (o.visible = open && n < Math.ceil(state.rack[c] / 25)));
-      v.mark.position.y = 0.25 + Math.sin(t * 3) * 0.06; v.mark.visible = open && state.out[c] === 0;
-      const busy = state.rack[c] >= C.brew.herbsPer;
+      v.g.visible = v.extras.visible = crateStacks[i].g.visible = open;
+      if (!open) return;
+      const busy = state.rack[c] >= C.brew.herbsPer && state.out[c] < C.brew.outputCap;
+      v.stack.forEach((o, n) => (o.visible = n < state.out[c]));
+      v.herbs.forEach((o, n) => (o.visible = n < Math.ceil(state.rack[c] / 25)));
+      v.mark.position.y = 0.3 + Math.sin(t * 3) * 0.07; v.mark.rotation.y = t * 2; v.mark.visible = state.out[c] === 0;
       (v.g.userData.bubbles as THREE.Mesh[]).forEach((b, n) => {
-        const ph = (t * (busy ? 1.6 : 0.4) + n / 4) % 1;
-        b.position.set(Math.cos(n * 2.3) * 0.4, 1.06 + ph * (busy ? 0.55 : 0.12), Math.sin(n * 2.3) * 0.4); b.scale.setScalar(1 - ph);
+        const ph = (t * (busy ? 1.6 : 0.4) + n / 5) % 1;
+        b.position.set(Math.cos(n * 2.3) * 0.42, 1.1 + ph * (busy ? 0.5 : 0.1), Math.sin(n * 2.3) * 0.42); b.scale.setScalar(1 - ph);
       });
-      if (open) {
-        const lit = Math.min(10, Math.ceil(state.rack[c] / (C.brew.rackCap / 10)));
-        const color = '#' + M.TONIC_COLOR[c].toString(16).padStart(6, '0');
-        tag('bar' + c, 'bar', `<span>${state.rack[c]}</span><div>${Array.from({ length: 10 }, (_, n) => `<s style="${n < lit ? 'background:' + color : ''}"></s>`).join('')}</div>`, at.x, 1.9, at.z - 0.3);
+      (v.g.userData.flames as THREE.Mesh[]).forEach((f, n) => { f.visible = busy; f.scale.y = 0.8 + Math.sin(t * 17 + n * 2) * 0.35; });
+      for (let n = 0; n < 3; n++) {
+        const o = puffs[puff++], ph = (t * 0.55 + n / 3) % 1;
+        o.position.set(at.x + Math.sin(ph * 5 + n) * 0.25, 1.3 + ph * 1.5, at.z);
+        o.scale.setScalar(0.5 + ph);
+        (o.material as THREE.MeshBasicMaterial).opacity = busy ? (1 - ph) * 0.4 : 0;
       }
-      crateStacks[i].forEach((o, n) => (o.visible = n < state.crates[c]));
+      const lit = Math.min(10, Math.ceil(state.rack[c] / (C.brew.rackCap / 10)));
+      tag('bar' + c, 'bar', `<div><em>${FIELDS[c].icon}</em>${Array.from({ length: 10 }, (_, n) => `<s style="${n < lit ? 'background:' + hex(FIELDS[c].color) : ''}"></s>`).join('')}</div>`, at.x, 2.0, at.z - 0.3);
+      crateStacks[i].bottles.forEach((o, n) => (o.visible = n < state.crates[c]));
     });
-    trayCoins.forEach((o, i) => (o.visible = i < Math.ceil(state.tray / 4)));
-    if (state.tray > 0) tag('tray', 'label', `🪙 ${state.tray}`, MAP.tray.x, 1.1, MAP.tray.z);
+    while (puff < puffs.length) (puffs[puff++].material as THREE.MeshBasicMaterial).opacity = 0;
+    trayCoins.forEach((o, i) => (o.visible = i < Math.min(80, Math.ceil(state.tray / Math.max(4, FIELDS.green.price)))));
+    if (state.tray > 0) tag('tray', 'label', `🪙 ${short(state.tray)}`, MAP.tray.x, 1.1, MAP.tray.z);
 
     // carried tonics and coins
     fillStack(backTonics, state.carry);
-    layStack(backTonics, p, t, 1, 0.43, 0.27);
-    const nCoins = Math.min(24, Math.ceil(state.coins / 25));
+    layStack(backTonics, p, t, 2, 0.48, 0.27);
+    const nCoins = state.coins ? Math.min(20, Math.ceil(Math.log2(1 + state.coins / 10) * 2)) : 0;
     while (backCoins.children.length < nCoins) backCoins.add(M.coin());
     while (backCoins.children.length > nCoins) backCoins.remove(backCoins.children[backCoins.children.length - 1]);
-    layStack(backCoins, p, t + 0.3, 1, carried(state) ? 0.82 : 0.43, 0.07);
-    if (carried(state) >= carryLimit(state)) tag('max', 'label', 'FULL', p.x, 2.3, p.z);
+    layStack(backCoins, p, t + 0.3, 1, carried(state) ? 0.9 : 0.48, 0.07);
+    if (carried(state) >= carryLimit(state)) tag('max', 'label', 'FULL', p.x, 2.4, p.z);
 
     // villagers
     const alive = new Set<number>();
@@ -310,14 +328,15 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
       alive.add(c.id);
       let g = villagers.get(c.id);
       if (!g) {
-        const col = new THREE.Color().setHSL(c.hue, 0.45, 0.55).getHex();
-        g = add(M.person(col, c.id % 2 ? { hair: 0x6b4226 } : { hat: 0xc9a066 }), c.x, 0, c.z); g.rotation.y = Math.PI; villagers.set(c.id, g);
+        const col = new THREE.Color().setHSL(c.hue, 0.6, 0.62).getHex();
+        g = add(M.person(col, c.id % 3 === 0 ? { hat: 0xd9a860 } : { hair: [0x6b4226, 0xe8b85a, 0x2f2a28, 0xc9603a][c.id % 4], apron: c.id % 3 === 1 ? 0xfff1cf : undefined }), c.x, 0, c.z);
+        g.rotation.y = Math.PI; villagers.set(c.id, g);
       }
       const walking = c.served || Math.abs(g.position.z - c.z) > 0.01;
-      place(g, { x: c.x, z: c.z, dx: c.served && c.x > g.position.x ? 1 : 0, dz: c.served && c.x > g.position.x ? 0 : -1, moving: walking }, t);
-      tag('face' + c.id, 'face', c.served ? '😊' : '😟', c.x, 1.9, c.z);
+      place(g, { x: c.x, z: c.z, dx: c.served && c.x > g.position.x ? 1 : 0, dz: c.served && c.x > g.position.x ? 0 : -1, moving: walking }, t + c.id);
+      tag('face' + c.id, 'face', c.served ? '😊' : c.wait > 3 ? '😟' : '🙂', c.x, 2.05, c.z);
       if (!c.served) {
-        if (first && c.z < MAP.queueStart.z + 0.3) tag('order', 'bubble', `<i style="background:#${M.TONIC_COLOR[c.crop].toString(16).padStart(6, '0')}"></i>${c.want - c.got}`, c.x - 1.15, 1.3, c.z);
+        if (first && c.z < MAP.queueStart.z + 0.3) tag('order', 'bubble', `${FIELDS[c.crop].icon} ${c.want - c.got}`, c.x - 1.4, 1.4, c.z);
         first = false;
       }
     }
@@ -325,15 +344,24 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
 
     updatePads(t);
     const goal = guide();
-    arrow.visible = !!goal; if (goal) arrow.position.set(goal.x, 2.4 + Math.sin(t * 5) * 0.25, goal.z);
+    arrow.visible = !!goal; if (goal) { arrow.position.set(goal.x, 2.5 + Math.sin(t * 5) * 0.25, goal.z); arrow.rotation.y = t * 2; }
 
+    for (const f of flies) {
+      // wrap around the player so there are always a few nearby
+      f.x = ((f.x - look.x + 9) % 18 + 18) % 18 - 9 + look.x; f.z = ((f.z - look.z + 12) % 24 + 24) % 24 - 12 + look.z;
+      const dir = Math.sin(clock * 0.5 + f.p) * 3;
+      f.x += Math.cos(dir) * dt * 0.8; f.z += Math.sin(dir) * dt * 0.8;
+      f.g.position.set(f.x, 1.5 + Math.sin(clock * 2 + f.p) * 0.3, f.z); f.g.rotation.y = -dir + Math.PI / 2;
+      f.l.rotation.z = Math.sin(clock * 16 + f.p) * 0.9; f.r.rotation.z = -f.l.rotation.z;
+    }
     ringT = Math.max(0, ringT - dt);
-    (swingRing.material as THREE.MeshBasicMaterial).opacity = ringT * 2.4;
+    (swingRing.material as THREE.MeshBasicMaterial).opacity = ringT * 3;
     swingRing.scale.setScalar(ringR * (1.05 - ringT));
     for (let i = flying.length - 1; i >= 0; i--) {
       const f = flying[i]; f.t += dt / 0.28;
       const u = Math.min(1, f.t);
       f.o.position.set(f.from.x + (f.to.x - f.from.x) * u, f.fromY + (f.toY - f.fromY) * u + Math.sin(u * Math.PI) * 1.4, f.from.z + (f.to.z - f.from.z) * u);
+      f.o.rotation.x = u * 6;
       if (u >= 1) { scene.remove(f.o); flying.splice(i, 1); }
     }
     for (let i = leaves.length - 1; i >= 0; i--) {
@@ -343,10 +371,10 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     for (let i = floats.length - 1; i >= 0; i--) {
       const f = floats[i]; f.t += dt;
       if (f.t > 0.7) floats.splice(i, 1);
-      else tag(f.id, 'float', f.text, f.x, 1.8 + f.t * 1.6, f.z);
+      else tag(f.id, 'float', f.text, f.x, 1.9 + f.t * 1.6, f.z);
     }
     for (const [id, el] of tags) if (!used.has(id)) { el.remove(); tags.delete(id); }
     renderer.render(scene, camera);
   }
-  return { render, handle };
+  return { render, handle, info: () => renderer.info.render };
 }

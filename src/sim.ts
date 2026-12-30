@@ -1,10 +1,13 @@
 // Pure game rules: no DOM, no rendering, so it can be tested headless.
-import { CONFIG as C, CROPS, MAP, pickupPoint, type Crop, type Rect, type UpgradeId } from './config';
+import { CONFIG as C, CROPS, FIELDS, MAP, perCrop, pickupPoint, type Crop, type Rect, type UpgradeId } from './config';
 
 export type Plant = { x: number; z: number; crop: Crop; regrow: number };
 export type Customer = { id: number; x: number; z: number; crop: Crop; want: number; got: number; served: boolean; wait: number; hue: number };
 export type Actor = { x: number; z: number; dx: number; dz: number; moving: boolean };
 type P = { x: number; z: number };
+export type Hand = Actor & { t: number; target: Plant | null };
+export type Harvester = Actor & { dir: number };
+export type Porter = Actor & { load: Record<Crop, number>; job: 'fetch' | 'bring'; crop: Crop; t: number; path: P[] };
 export type Ev =
   | { type: 'cut'; plant: Plant }
   | { type: 'swing'; x: number; z: number; r: number; n: number; crop: Crop; player: boolean }
@@ -12,52 +15,68 @@ export type Ev =
   | { type: 'sound'; name: 'cut' | 'pick' | 'drop' | 'coin' | 'pay' | 'unlock' | 'serve' }
   | { type: 'unlock'; id: string; x: number; z: number };
 
-const zero = () => ({ green: 0, red: 0, gold: 0 });
+const zero = () => perCrop(() => 0);
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export function makeState() {
-  const plants: Plant[] = [];
-  for (const crop of CROPS) {
-    const f = MAP.fields[crop], s = C.plants.spacing;
-    for (let x = f.x0 + s / 2 + 0.15; x < f.x1 - 0.2; x += s)
-      for (let z = f.z0 + s / 2 + 0.15; z < f.z1 - 0.2; z += s) plants.push({ x, z, crop, regrow: 0 });
-  }
+  const plants = perCrop<Plant[]>(crop => {
+    const f = MAP.fields[crop], s = C.plants.spacing, list: Plant[] = [];
+    for (let x = f.x0 + s / 2 + 0.1; x < f.x1 - 0.2; x += s)
+      for (let z = f.z0 + s / 2 + 0.1; z < f.z1 - 0.2; z += s) list.push({ x, z, crop, regrow: 0 });
+    return list;
+  });
   return {
     time: 0, coins: 0, tray: 0,
     player: { x: 0, z: 0.4, dx: 0, dz: -1, moving: false } as Actor,
     carry: zero(), rack: zero(), out: zero(), crates: zero(), brewT: zero(),
     unlocked: [] as string[], paid: {} as Record<string, number>,
-    levels: { speed: 0, cut: 0, carry: 0, brew: 0 } as Record<UpgradeId, number>,
+    levels: { speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
     served: 0, delivered: false,
     plants,
     customers: [] as Customer[], nextId: 1,
-    hand: null as null | (Actor & { t: number }),
-    harvester: null as null | (Actor & { dir: number }),
-    porter: null as null | (Actor & { load: Record<Crop, number>; job: 'fetch' | 'bring'; crop: Crop; t: number }),
-    timers: { swing: 0, xfer: 0, spawn: 0, take: 0, pad: 0, tray: 0, dwell: 0 },
+    hands: {} as Partial<Record<Crop, Hand>>,
+    harvesters: {} as Partial<Record<Crop, Harvester>>,
+    porters: [] as Porter[],
+    timers: { swing: 0, xfer: 0, spawn: 0, pad: 0, tray: 0, take: 0, dwell: 0 },
     events: [] as Ev[],
   };
 }
 export type State = ReturnType<typeof makeState>;
 
 export const has = (s: State, id: string) => s.unlocked.includes(id);
-export const cropOpen = (s: State, c: Crop) => c === 'green' || has(s, c === 'red' ? 'pepper' : 'garlic');
-export const carried = (s: State) => s.carry.green + s.carry.red + s.carry.gold;
-export const carryLimit = (s: State) => C.player.carryLimit + s.levels.carry * C.upgrades.list[2].step;
-export const cutRadius = (s: State) => C.player.cutRadius + s.levels.cut * C.upgrades.list[1].step;
-export const moveSpeed = (s: State) => C.player.speed * (1 + s.levels.speed * C.upgrades.list[0].step);
-export const brewTime = (s: State) => C.brew.time / (1 + s.levels.brew * C.upgrades.list[3].step);
+export const cropOpen = (s: State, c: Crop) => c === 'green' || has(s, 'field:' + c);
+export const openCrops = (s: State) => CROPS.filter(c => cropOpen(s, c));
+export const carried = (s: State) => CROPS.reduce((n, c) => n + s.carry[c], 0);
+const step_ = (id: UpgradeId) => C.upgrades.list.find(u => u.id === id)!.step;
+export const carryLimit = (s: State) => C.player.carryLimit + s.levels.carry * step_('carry');
+export const cutRadius = (s: State) => C.player.cutRadius + s.levels.cut * step_('cut');
+export const moveSpeed = (s: State) => C.player.speed * (1 + s.levels.speed * step_('speed'));
+export const brewTime = (s: State) => C.brew.time / (1 + s.levels.brew * step_('brew'));
+export const price = (s: State, c: Crop) => Math.round(FIELDS[c].price * (1 + s.levels.profit * step_('profit')));
 export const upgradeCost = (level: number) => Math.round(C.upgrades.base * C.upgrades.growth ** level);
+export const porterLoad = (s: State) => C.porter.load + s.levels.carry * C.porter.loadPerCarry;
 
 export type Pad = { key: string; x: number; z: number; cost: number; paid: number; icon: string; name: string; level?: number };
 export function activePads(s: State): Pad[] {
-  const next = C.unlocks.find(u => !has(s, u.id));
   const pads: Pad[] = [];
-  if (next) pads.push({ key: next.id, ...MAP.unlockPad, cost: next.cost, paid: s.paid[next.id] ?? 0, icon: next.icon, name: next.name });
-  else for (const u of C.upgrades.list) {
+  const add = (key: string, at: P, cost: number, icon: string, name: string, level?: number) =>
+    pads.push({ key, x: at.x, z: at.z, cost, paid: s.paid[key] ?? 0, icon, name, level });
+  const nextField = CROPS.find(c => !cropOpen(s, c));
+  for (const c of CROPS) {
+    const f = FIELDS[c], at = MAP.fieldPad[c];
+    if (c === nextField) add('field:' + c, at, f.gate, f.icon, f.name + ' field');
+    if (!cropOpen(s, c)) continue;
+    if (!has(s, 'hand:' + c)) add('hand:' + c, at, f.hand, '🧑‍🌾', f.name + ' hand');
+    else if (!has(s, 'harv:' + c)) add('harv:' + c, at, f.harvester, '🚜', 'Harvester');
+  }
+  // Shop staff appear one at a time once the first field hand is hired.
+  if (has(s, 'hand:green')) {
+    const b = C.business.find(u => !has(s, u.id));
+    if (b) add(b.id, b, b.cost, b.icon, b.name);
+  }
+  if (has(s, 'harv:green')) for (const u of C.upgrades.list) {
     const id = u.id as UpgradeId, level = s.levels[id];
-    if (level >= C.upgrades.maxLevel) continue;
-    pads.push({ key: 'up:' + id, ...MAP.upgradePads[id], cost: upgradeCost(level), paid: s.paid['up:' + id] ?? 0, icon: u.icon, name: u.name, level });
+    if (level < C.upgrades.maxLevel) add('up:' + id, u, upgradeCost(level), u.icon, u.name, level);
   }
   return pads;
 }
@@ -104,26 +123,28 @@ function moveTo(a: Actor, to: P, speed: number, dt: number) {
   return false;
 }
 
-function cutWhere(s: State, hit: (p: Plant) => boolean, cx: number, cz: number, r: number, player: boolean) {
-  let n = 0, crop: Crop = 'green';
-  for (const p of s.plants) {
-    if (p.regrow > 0 || !cropOpen(s, p.crop) || !hit(p)) continue;
-    p.regrow = C.plants.regrow; n++; crop = p.crop;
-    s.rack[p.crop] = Math.min(C.brew.rackCap, s.rack[p.crop] + C.plants.yield);
+function cutWhere(s: State, crop: Crop, hit: (p: Plant) => boolean, cx: number, cz: number, r: number, player: boolean) {
+  let n = 0;
+  for (const p of s.plants[crop]) {
+    if (p.regrow > 0 || !hit(p)) continue;
+    p.regrow = C.plants.regrow; n++;
     s.events.push({ type: 'cut', plant: p });
   }
   if (n) {
+    s.rack[crop] = Math.min(C.brew.rackCap, s.rack[crop] + n * C.plants.yield);
     s.events.push({ type: 'swing', x: cx, z: cz, r, n: n * C.plants.yield, crop, player });
     if (player) s.events.push({ type: 'sound', name: 'cut' });
   }
   return n;
 }
 
+const near = (p: P, f: Rect, r: number) => p.x > f.x0 - r && p.x < f.x1 + r && p.z > f.z0 - r && p.z < f.z1 + r;
+
 export function step(s: State, input: { x: number; y: number }, dt: number) {
   s.time += dt;
   const T = s.timers, p = s.player;
   for (const k of ['swing', 'xfer', 'spawn', 'take', 'pad', 'tray'] as const) T[k] -= dt;
-  for (const pl of s.plants) if (pl.regrow > 0) pl.regrow = Math.max(0, pl.regrow - dt);
+  for (const c of CROPS) for (const pl of s.plants[c]) if (pl.regrow > 0) pl.regrow = Math.max(0, pl.regrow - dt);
 
   // --- player movement
   let mag = Math.hypot(input.x, input.y);
@@ -139,7 +160,10 @@ export function step(s: State, input: { x: number; y: number }, dt: number) {
   // --- harvest
   if (T.swing <= 0) {
     const r = cutRadius(s);
-    if (cutWhere(s, pl => dist(pl, p) < r, p.x, p.z, r, true)) T.swing = C.player.swingEvery;
+    for (const c of CROPS) {
+      if (!cropOpen(s, c) || !near(p, MAP.fields[c], r)) continue;
+      if (cutWhere(s, c, pl => dist(pl, p) < r, p.x, p.z, r, true)) T.swing = C.player.swingEvery;
+    }
   }
 
   // --- brew
@@ -159,7 +183,8 @@ export function step(s: State, input: { x: number; y: number }, dt: number) {
     }
   }
   // --- deliver to counter crates
-  if (T.xfer <= 0 && dist(p, MAP.deposit) < 1.6) for (const c of CROPS) {
+  const D = MAP.deposit;
+  if (T.xfer <= 0 && Math.abs(p.x - D.x) < D.halfW && Math.abs(p.z - D.z) < D.halfD) for (const c of CROPS) {
     if (s.carry[c] > 0 && s.crates[c] < C.queue.crateCap) {
       s.carry[c]--; s.crates[c]++; s.delivered = true; T.xfer = C.transfer.tonicEvery;
       s.events.push({ type: 'fly', item: c, from: p, to: MAP.counter, fromY: 1.8, toY: 1.1 }, { type: 'sound', name: 'drop' });
@@ -180,13 +205,17 @@ export function step(s: State, input: { x: number; y: number }, dt: number) {
   stepHelpers(s, dt);
 }
 
+const stocked = (s: State) => CROPS.filter(c => s.crates[c] > 0);
+const pickOne = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+
 function stepCustomers(s: State, dt: number) {
   const q = C.queue, waiting = s.customers.filter(c => !c.served);
   if (waiting.length < q.max && s.timers.spawn <= 0) {
-    const open = CROPS.filter(c => cropOpen(s, c));
-    // Green stays the most common order.
-    const crop = Math.random() < 0.5 ? 'green' : open[Math.floor(Math.random() * open.length)];
-    const want = q.minOrder + Math.floor(Math.random() * (q.maxOrder - q.minOrder + 1));
+    const open = openCrops(s), have = stocked(s);
+    // Mostly ask for what is on the counter, sometimes for something that needs fetching.
+    const crop = have.length && Math.random() < 0.7 ? pickOne(have) : pickOne(open);
+    const max = q.maxOrder + (open.length - 1) * q.orderPerField;
+    const want = q.minOrder + Math.floor(Math.random() * (max - q.minOrder + 1));
     s.customers.push({ id: s.nextId++, x: MAP.queueStart.x, z: MAP.bounds.z1, crop, want, got: 0, served: false, wait: 0, hue: Math.random() });
     s.timers.spawn = q.spawnEvery;
   }
@@ -194,26 +223,26 @@ function stepCustomers(s: State, dt: number) {
   for (const c of s.customers) {
     if (c.served) {
       // Step below the queue line, then walk off to the right.
-      if (c.z < MAP.queueStart.z + 0.9 && c.x < 1) c.z += 3 * dt; else c.x += 3 * dt;
+      if (c.z < MAP.queueStart.z + 0.9 && c.x < 1) c.z += 3.5 * dt; else c.x += 3.5 * dt;
       continue;
     }
-    const tz = MAP.queueStart.z + i * 1.25;
-    c.z = Math.max(tz, c.z - 4 * dt);
+    const tz = MAP.queueStart.z + i * 1.2;
+    c.z = Math.max(tz, c.z - 4.5 * dt);
     if (i === 0 && c.z - tz < 0.05) {
       if (s.crates[c.crop] > 0) {
         if (s.timers.take <= 0) {
           s.crates[c.crop]--; c.got++; s.timers.take = q.takeEvery;
-          s.events.push({ type: 'fly', item: c.crop, from: MAP.counter, to: c, fromY: 1.1, toY: 1.2 });
+          s.events.push({ type: 'fly', item: c.crop, from: { x: crateX(c.crop), z: MAP.counter.z }, to: c, fromY: 1.3, toY: 1.2 });
         }
       } else {
         c.wait += dt;
-        const other = CROPS.find(k => s.crates[k] > 0);
+        const other = stocked(s).sort((a, b) => s.crates[b] - s.crates[a])[0];
         // Never let one order block the line forever.
-        if (c.wait > q.changeMindAfter && other && c.got === 0) { c.crop = other; c.wait = 0; }
+        if (c.wait > q.changeMindAfter && other) { c.want = Math.max(1, c.want - c.got); c.got = 0; c.crop = other; c.wait = 0; }
       }
       if (c.got >= c.want) {
         c.served = true; s.served++;
-        const value = c.want * C.price[c.crop];
+        const value = c.want * price(s, c.crop);
         if (has(s, 'cashier')) s.coins += value; else s.tray += value;
         s.events.push({ type: 'fly', item: 'coin', from: c, to: has(s, 'cashier') ? s.player : MAP.tray, fromY: 1.2, toY: 0.5 }, { type: 'sound', name: 'serve' });
       }
@@ -222,6 +251,7 @@ function stepCustomers(s: State, dt: number) {
   }
   s.customers = s.customers.filter(c => c.x < MAP.bounds.x1);
 }
+export const crateX = (c: Crop) => MAP.counter.x + (CROPS.indexOf(c) - 4) * 0.86;
 
 function stepPads(s: State) {
   const p = s.player;
@@ -236,80 +266,114 @@ function stepPads(s: State) {
     delete s.paid[pad.key];
     if (pad.key.startsWith('up:')) s.levels[pad.key.slice(3) as UpgradeId]++;
     else s.unlocked.push(pad.key);
-    s.timers.dwell = -0.8; // brief pause before the next pad starts draining
+    s.timers.dwell = -1; // brief pause before the next pad starts draining
     s.events.push({ type: 'unlock', id: pad.key, x: pad.x, z: pad.z }, { type: 'sound', name: 'unlock' });
     spawnHelpers(s);
   }
 }
 
 export function spawnHelpers(s: State) {
-  const f = MAP.fields.green;
-  if (has(s, 'hand') && !s.hand) s.hand = { x: f.x0 + 1, z: f.z1 - 1, dx: 1, dz: 0, moving: false, t: 0 };
-  if (has(s, 'harvester') && !s.harvester) s.harvester = { x: f.x0 + 1, z: f.z0 + C.harvester.halfWidth, dx: 1, dz: 0, moving: true, dir: 1 };
-  if (has(s, 'porter') && !s.porter) s.porter = { x: -2, z: 0, dx: 0, dz: 1, moving: false, load: zero(), job: 'fetch', crop: 'green', t: 0 };
+  for (const c of CROPS) {
+    const f = MAP.fields[c];
+    if (has(s, 'hand:' + c)) s.hands[c] ??= { x: f.x0 + 1, z: f.z1 - 1, dx: 1, dz: 0, moving: false, t: 0, target: null };
+    if (has(s, 'harv:' + c)) s.harvesters[c] ??= { x: f.x0 + 1, z: f.z0 + C.harvester.halfWidth, dx: 1, dz: 0, moving: true, dir: 1 };
+  }
+  const n = ['porter', 'porter2', 'porter3'].filter(id => has(s, id)).length;
+  while (s.porters.length < n) s.porters.push({ x: -5 - s.porters.length, z: 2, dx: 0, dz: 1, moving: false, load: zero(), job: 'fetch', crop: 'green', t: 0, path: [] });
+}
+
+// Walking route between a cauldron and the counter that stays clear of fences.
+function porterRoute(c: Crop, toShop: boolean): P[] {
+  const at = pickupPoint(c), shop = { x: -3, z: MAP.deposit.z - 0.4 };
+  const lane = FIELDS[c].col < 0 ? -MAP.corridor : MAP.corridor;
+  const path = FIELDS[c].row === 0 ? [at, shop] : [at, { x: lane, z: at.z }, { x: lane, z: 0.8 }, shop];
+  return toShop ? path.slice(1) : path.slice(0, -1).reverse();
+}
+
+function follow(a: Porter, speed: number, dt: number) {
+  if (!a.path.length) { a.moving = false; return true; }
+  if (moveTo(a, a.path[0], speed, dt)) a.path.shift();
+  return a.path.length === 0;
 }
 
 function stepHelpers(s: State, dt: number) {
-  const f = MAP.fields.green, full = s.rack.green >= C.brew.rackCap;
-  const h = s.hand;
-  if (h) {
-    h.t -= dt;
-    let best: Plant | null = null, bd = 1e9;
-    for (const pl of s.plants) if (pl.crop === 'green' && pl.regrow <= 0) { const d = dist(pl, h); if (d < bd) { bd = d; best = pl; } }
-    if (!best || full) h.moving = false;
-    else {
-      if (bd > 0.4) moveTo(h, best, C.hand.speed, dt);
-      if (bd < C.hand.cutRadius && h.t <= 0) { cutWhere(s, pl => pl.crop === 'green' && dist(pl, h) < C.hand.cutRadius, h.x, h.z, C.hand.cutRadius, false); h.t = C.hand.swingEvery; }
-    }
-  }
-  const m = s.harvester;
-  if (m) {
-    const w = C.harvester.halfWidth;
-    m.moving = !full;
-    if (!full) {
-      m.x += m.dir * C.harvester.speed * dt; m.dx = m.dir;
-      if (m.x > f.x1 - 1 || m.x < f.x0 + 1) {
-        m.x = Math.max(f.x0 + 1, Math.min(f.x1 - 1, m.x)); m.dir *= -1; m.z += w * 2;
-        if (m.z > f.z1 - 0.4) m.z = f.z0 + w;
+  for (const c of CROPS) {
+    const f = MAP.fields[c], full = s.rack[c] >= C.brew.rackCap, h = s.hands[c];
+    if (h) {
+      h.t -= dt;
+      if (!h.target || h.target.regrow > 0) {
+        let bd = 1e9; h.target = null;
+        for (const pl of s.plants[c]) if (pl.regrow <= 0) { const d = dist(pl, h); if (d < bd) { bd = d; h.target = pl; } }
       }
-      cutWhere(s, pl => pl.crop === 'green' && Math.abs(pl.z - m.z) < w && Math.abs(pl.x - m.x) < 0.8, m.x, m.z, w, false);
-    }
-  }
-  const r = s.porter;
-  if (r) {
-    r.t -= dt;
-    const load = r.load.green + r.load.red + r.load.gold;
-    if (r.job === 'fetch') {
-      // Serve the crop the front customer is waiting on first.
-      const front = s.customers.find(c => !c.served);
-      const open = CROPS.filter(c => cropOpen(s, c) && s.out[c] > 0 && s.crates[c] < C.queue.crateCap);
-      if (load === 0) r.crop = front && open.includes(front.crop) && s.crates[front.crop] === 0 ? front.crop
-        : open.sort((a, b) => s.crates[a] - s.crates[b])[0] ?? 'green';
-      if (moveTo(r, pickupPoint(r.crop), C.porter.speed, dt)) {
-        if (s.out[r.crop] > 0 && load < C.porter.load) { if (r.t <= 0) { s.out[r.crop]--; r.load[r.crop]++; r.t = C.transfer.tonicEvery; } }
-        else if (load > 0) r.job = 'bring';
+      if (!h.target || full) h.moving = false;
+      else {
+        const d = dist(h.target, h);
+        if (d > 0.4) moveTo(h, h.target, C.hand.speed, dt);
+        if (d < C.hand.cutRadius && h.t <= 0) { cutWhere(s, c, pl => dist(pl, h) < C.hand.cutRadius, h.x, h.z, C.hand.cutRadius, false); h.t = C.hand.swingEvery; }
       }
-    } else if (moveTo(r, { x: MAP.deposit.x - 1.4, z: MAP.deposit.z }, C.porter.speed, dt) && r.t <= 0) {
-      const c = CROPS.find(k => r.load[k] > 0 && s.crates[k] < C.queue.crateCap);
-      if (c) { r.load[c]--; s.crates[c]++; s.delivered = true; r.t = C.transfer.tonicEvery; s.events.push({ type: 'fly', item: c, from: r, to: MAP.counter, fromY: 1.4, toY: 1.1 }); }
-      else if (load === 0) r.job = 'fetch';
+    }
+    const m = s.harvesters[c];
+    if (m) {
+      const w = C.harvester.halfWidth;
+      m.moving = !full;
+      if (!full) {
+        m.x += m.dir * C.harvester.speed * dt; m.dx = m.dir;
+        if (m.x > f.x1 - 1 || m.x < f.x0 + 1) {
+          m.x = Math.max(f.x0 + 1, Math.min(f.x1 - 1, m.x)); m.dir *= -1; m.z += w * 2;
+          if (m.z > f.z1 - 0.4) m.z = f.z0 + w;
+        }
+        cutWhere(s, c, pl => Math.abs(pl.z - m.z) < w && Math.abs(pl.x - m.x) < 0.8, m.x, m.z, w, false);
+      }
     }
   }
+  for (const r of s.porters) stepPorter(s, r, dt);
 }
 
+function stepPorter(s: State, r: Porter, dt: number) {
+  r.t -= dt;
+  const load = CROPS.reduce((n, c) => n + r.load[c], 0), speed = C.porter.speed * (1 + s.levels.speed * step_('speed'));
+  if (r.job === 'fetch') {
+    if (!r.path.length && dist(r, pickupPoint(r.crop)) > 0.1) {
+      // Pick the most needed tonic that no other porter is already after.
+      const front = s.customers.find(c => !c.served);
+      const taken = s.porters.filter(o => o !== r && o.job === 'fetch').map(o => o.crop);
+      const need = (c: Crop) => (s.crates[c] < 8 ? 100 : 0) + (front?.crop === c && s.crates[c] === 0 ? 1000 : 0) + Math.min(s.out[c], 20) - s.crates[c];
+      const best = openCrops(s).filter(c => s.out[c] > 0 && s.crates[c] < C.queue.crateCap && !taken.includes(c)).sort((a, b) => need(b) - need(a))[0];
+      if (!best) { r.moving = false; return; }
+      r.crop = best; r.path = porterRoute(best, false);
+    }
+    if (follow(r, speed, dt)) {
+      if (s.out[r.crop] > 0 && load < porterLoad(s)) { if (r.t <= 0) { s.out[r.crop]--; r.load[r.crop]++; r.t = C.transfer.tonicEvery; } }
+      else if (load > 0) { r.job = 'bring'; r.path = porterRoute(r.crop, true); }
+      else { r.job = 'bring'; r.path = porterRoute(r.crop, true); } // nothing there: walk back first
+    }
+  } else if (follow(r, speed, dt) && r.t <= 0) {
+    const c = CROPS.find(k => r.load[k] > 0 && s.crates[k] < C.queue.crateCap);
+    if (c) { r.load[c]--; s.crates[c]++; s.delivered = true; r.t = C.transfer.tonicEvery; s.events.push({ type: 'fly', item: c, from: r, to: { x: crateX(c), z: MAP.counter.z }, fromY: 1.4, toY: 1.2 }); }
+    else if (load === 0) { r.job = 'fetch'; r.crop = 'green'; }
+  }
+}
 // --- save / load
 const KEYS = ['time', 'coins', 'tray', 'carry', 'rack', 'out', 'crates', 'unlocked', 'paid', 'levels', 'served', 'delivered'] as const;
-export const serialize = (s: State) => JSON.stringify({ v: 1, ...Object.fromEntries(KEYS.map(k => [k, s[k]])), porterLoad: s.porter?.load, px: s.player.x, pz: s.player.z });
+const OLD_IDS: Record<string, string> = { hand: 'hand:green', harvester: 'harv:green', pepper: 'field:red', garlic: 'field:gold' };
+export const serialize = (s: State) => JSON.stringify({ v: 2, ...Object.fromEntries(KEYS.map(k => [k, s[k]])), porterLoads: s.porters.map(r => r.load), px: s.player.x, pz: s.player.z });
 export function deserialize(text: string | null): State {
   const s = makeState();
   if (!text) return s;
   try {
     const d = JSON.parse(text);
-    if (d.v !== 1) return s;
-    for (const k of KEYS) if (d[k] !== undefined) (s as any)[k] = d[k];
-    // Whatever the porter was holding goes back onto the counter.
-    if (d.porterLoad) for (const c of CROPS) s.crates[c] += d.porterLoad[c] ?? 0;
-    if (Number.isFinite(d.px) && Number.isFinite(d.pz)) { s.player.x = d.px; s.player.z = d.pz; }
+    if (d.v !== 1 && d.v !== 2) return s;
+    for (const k of KEYS) {
+      if (d[k] === undefined) continue;
+      // Merge objects so crops added since the save start at zero.
+      if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) Object.assign((s as any)[k], d[k]);
+      else (s as any)[k] = d[k];
+    }
+    s.unlocked = s.unlocked.map(id => OLD_IDS[id] ?? id);
+    s.paid = Object.fromEntries(Object.entries(s.paid).map(([k, v]) => [OLD_IDS[k] ?? k, v]));
+    // Whatever porters were holding goes back onto the counter.
+    for (const load of d.porterLoads ?? (d.porterLoad ? [d.porterLoad] : [])) for (const c of CROPS) s.crates[c] += load[c] ?? 0;
+    if (Number.isFinite(d.px) && Number.isFinite(d.pz)) { s.player.x = d.px; s.player.z = d.pz; collide(s.player, C.player.radius, solids(s)); }
     spawnHelpers(s);
   } catch { return makeState(); }
   return s;

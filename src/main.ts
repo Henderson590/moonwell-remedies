@@ -1,6 +1,7 @@
 import './style.css';
-import { step, deserialize, serialize, carried, carryLimit, has } from './sim';
-import { makeView } from './view';
+import { step, deserialize, serialize, carried, carryLimit, activePads, cropOpen } from './sim';
+import { CROPS, FIELDS } from './config';
+import { makeView, short } from './view';
 import { play, unlockAudio, muted, setMuted } from './audio';
 
 const SAVE = 'moonwell-save';
@@ -60,12 +61,31 @@ resetBtn.onclick = () => {
 const toast = $('toast');
 let toastTimer = 0;
 function say(text: string) { toast.textContent = text; toast.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => (toast.hidden = true), 4500); }
-const NEWS: Record<string, string> = {
-  hand: 'Your field hand harvests on their own.', harvester: 'The harvester sweeps the herb field.',
-  pepper: 'Pepper field open! Red tonics pay more.', garlic: 'Garlic field open! Gold tonics pay the most.',
-  porter: 'The porter carries tonics to the counter.', cashier: 'The cashier sends coins straight to you. Upgrades are next.',
-};
+function news(id: string) {
+  const [kind, crop] = id.split(':');
+  const name = crop ? FIELDS[crop as keyof typeof FIELDS]?.name : '';
+  if (kind === 'field') return `${name} field open! Its tonics sell for more.`;
+  if (kind === 'hand') return `${name} field hand hired.`;
+  if (kind === 'harv') return `${name} harvester is running.`;
+  if (kind === 'up') return 'Upgraded!';
+  if (id === 'cashier') return 'The cashier sends coins straight to you.';
+  return 'A porter now carries tonics to the counter.';
+}
 if (!saved) say('Drag anywhere to walk. Follow the yellow arrow.');
+else if (JSON.parse(saved).v === 1) say('Big update: 9 fields, each with its own helpers. Your progress carried over.');
+
+// Points the way to the next field, since some are a long walk away.
+const goalEl = $('goal'), goalArrow = goalEl.querySelector('i')!, goalText = goalEl.querySelector('span')!;
+function updateGoal() {
+  const next = CROPS.find(c => !cropOpen(state, c));
+  const pad = next && activePads(state).find(p => p.key === 'field:' + next);
+  goalEl.hidden = !pad || !state.unlocked.length;
+  if (!pad || goalEl.hidden) return;
+  const dx = pad.x - state.player.x, dz = pad.z - state.player.z;
+  goalArrow.style.transform = `rotate(${Math.atan2(dx, -dz)}rad)`;
+  goalText.textContent = `${pad.icon} ${pad.name} · 🪙${short(pad.cost - pad.paid)}`;
+  goalEl.classList.toggle('ready', state.coins >= pad.cost - pad.paid);
+}
 
 const coinsEl = $('coins').querySelector('b')!, tonicsEl = $('tonics').querySelector('b')!;
 let last = performance.now();
@@ -78,16 +98,17 @@ function frame(now: number) {
     for (const ev of state.events) {
       view.handle(ev);
       if (ev.type === 'sound') play(ev.name);
-      if (ev.type === 'unlock') { save(); say(NEWS[ev.id] ?? 'Upgraded!'); if (has(state, ev.id)) navigator.vibrate?.(60); }
+      if (ev.type === 'unlock') { save(); say(news(ev.id)); if (!ev.id.startsWith('up:')) navigator.vibrate?.(60); }
     }
     state.events.length = 0;
   }
   view.render(dt);
-  coinsEl.textContent = String(state.coins);
+  coinsEl.textContent = short(state.coins);
+  updateGoal();
   tonicsEl.textContent = `${carried(state)}/${carryLimit(state)}`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); release(); keys.clear(); } last = performance.now(); });
-if (import.meta.env.DEV) (window as any).game = state;
+if (import.meta.env.DEV) Object.assign(window, { game: state, view });
 if (import.meta.env.PROD && 'serviceWorker' in navigator) addEventListener('load', () => void navigator.serviceWorker.register('./sw.js'));

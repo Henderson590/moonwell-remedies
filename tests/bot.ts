@@ -1,79 +1,102 @@
 // A simple auto-player: checks every item is purchasable and reports timing.
 import assert from 'node:assert';
-import { CONFIG as C, CROPS, MAP, pickupPoint, type Crop } from '../src/config';
-import { makeState, step, activePads, carried, carryLimit, cropOpen, serialize, deserialize, collide, solids, has, type State } from '../src/sim';
+import { CONFIG as C, CROPS, FIELDS, MAP, pickupPoint, type Crop } from '../src/config';
+import { makeState, step, activePads, carried, carryLimit, openCrops, serialize, deserialize, collide, solids, type State, type Plant } from '../src/sim';
 
 type P = { x: number; z: number };
 // Grid path-finding so the auto-player walks round fences like a person would.
-const G = 0.4, W = Math.ceil((MAP.bounds.x1 - MAP.bounds.x0) / G) + 1, H = Math.ceil((MAP.bounds.z1 - MAP.bounds.z0) / G) + 1;
+const G = 0.5, W = Math.ceil((MAP.bounds.x1 - MAP.bounds.x0) / G) + 1, H = Math.ceil((MAP.bounds.z1 - MAP.bounds.z0) / G) + 1;
 const cell = (p: P) => Math.round((p.x - MAP.bounds.x0) / G) + Math.round((p.z - MAP.bounds.z0) / G) * W;
 const pos = (i: number): P => ({ x: MAP.bounds.x0 + (i % W) * G, z: MAP.bounds.z0 + Math.floor(i / W) * G });
+let grid = new Uint8Array(0), gridFor = -1, path: number[] = [], pathGoal = -1;
 function route(s: State, from: P, to: P): P {
-  const rects = solids(s), blocked = (p: P) => rects.some(q => p.x > q.x0 - 0.42 && p.x < q.x1 + 0.42 && p.z > q.z0 - 0.42 && p.z < q.z1 + 0.42);
-  const start = cell(from), goal = cell(to), prev = new Map<number, number>([[goal, goal]]), queue = [goal];
-  for (let h = 0; h < queue.length && !prev.has(start); h++) {
-    const c = queue[h], x = c % W, y = Math.floor(c / W);
-    for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + ax, ny = y + ay, n = nx + ny * W;
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H || prev.has(n) || (blocked(pos(n)) && n !== start)) continue;
-      prev.set(n, c); queue.push(n);
-    }
+  const open = openCrops(s).length;
+  if (open !== gridFor) {
+    const rects = solids(s); gridFor = open; pathGoal = -1;
+    grid = new Uint8Array(W * H).map((_, i) => { const p = pos(i); return +rects.some(q => p.x > q.x0 - 0.42 && p.x < q.x1 + 0.42 && p.z > q.z0 - 0.42 && p.z < q.z1 + 0.42); });
   }
-  let n = start;
-  for (let i = 0; i < 3 && prev.has(n); i++) n = prev.get(n)!;
-  return n === goal || !prev.has(start) ? to : pos(n);
+  const goal = cell(to);
+  if (goal !== pathGoal || !path.length) {
+    pathGoal = goal;
+    const start = cell(from), prev = new Int32Array(W * H).fill(-1), queue = [start]; prev[start] = start;
+    for (let h = 0; h < queue.length && prev[goal] < 0; h++) {
+      const c = queue[h], x = c % W, y = Math.floor(c / W);
+      for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + ax, ny = y + ay, n = nx + ny * W;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || prev[n] >= 0 || (grid[n] && n !== goal)) continue;
+        prev[n] = c; queue.push(n);
+      }
+    }
+    path = [];
+    if (prev[goal] >= 0) for (let n = goal; n !== start; n = prev[n]) path.unshift(n);
+  }
+  while (path.length && Math.hypot(pos(path[0]).x - from.x, pos(path[0]).z - from.z) < 0.3) path.shift();
+  return path.length ? pos(path[0]) : to;
 }
 
-let mode: 'work' | 'deliver' = 'work';
+// A reasonably diligent player: save for the cheapest thing, keep the counter stocked.
+let mode: 'work' | 'deliver' = 'work', target: Plant | null = null, lastPick: Crop = 'green';
 function decide(s: State): P {
-  const p = s.player, pad = activePads(s).sort((a, b) => (a.cost - a.paid) - (b.cost - b.paid))[0];
+  const p = s.player, pads = activePads(s).sort((a, b) => (a.cost - a.paid) - (b.cost - b.paid));
+  const pad = pads[0];
   if (pad && s.coins >= pad.cost - pad.paid) return pad;
-  if (s.tray >= 40 || (pad && s.tray > 0 && s.coins + s.tray >= pad.cost - pad.paid)) return MAP.tray;
-  const load = carried(s);
-  if (load >= Math.min(20, carryLimit(s))) mode = 'deliver';
-  const f0 = s.customers.find(c => !c.served);
-  if (load === 0 || CROPS.every(c => s.carry[c] === 0 || s.crates[c] >= 40) || (f0 && s.crates[f0.crop] === 0 && s.carry[f0.crop] === 0)) mode = 'work';
+  if (s.tray > 0 && pad && (s.tray >= (pad.cost - pad.paid) / 4 || s.coins + s.tray >= pad.cost - pad.paid)) return MAP.tray;
+  const load = carried(s), open = openCrops(s);
+  if (load >= carryLimit(s) * 0.8) mode = 'deliver';
+  if (load === 0 || open.every(c => !s.carry[c] || s.crates[c] >= 40)) mode = 'work';
   if (mode === 'deliver') return MAP.deposit;
-  const front = s.customers.find(c => !c.served);
-  const want: Crop = front && s.crates[front.crop] === 0 ? front.crop : 'green';
-  if (s.carry[want] > 0 && s.crates[want] === 0) return MAP.deposit;
-  if (carried(s) >= carryLimit(s)) return MAP.deposit;
-  const ready = CROPS.filter(c => cropOpen(s, c) && s.out[c] > 0).sort((a, b) => s.out[b] - s.out[a]);
-  if (s.out[want] >= 4) return pickupPoint(want);
-  if (ready[0] && s.out[ready[0]] >= 15) return pickupPoint(ready[0]);
-  if (s.rack[want] < 100) {
-    let best: P | null = null, bd = 1e9;
-    for (const pl of s.plants) if (pl.crop === want && pl.regrow <= 0) { const d = Math.hypot(pl.x - p.x, pl.z - p.z); if (d < bd) { bd = d; best = pl; } }
-    if (best) return best;
+  // Fetch the most valuable tonic that the counter is short of.
+  const short = open.filter(c => s.crates[c] < 25).sort((a, b) => FIELDS[b].price - FIELDS[a].price);
+  for (const c of short) if (s.out[c] >= 8) { lastPick = c; return pickupPoint(c); }
+  const work = short.find(c => !s.harvesters[c] && s.rack[c] < 100) ?? short[0];
+  if (work && s.rack[work] < 100) {
+    if (!target || target.regrow > 0 || target.crop !== work) {
+      let bd = 1e9; target = null;
+      for (const pl of s.plants[work]) if (pl.regrow <= 0) { const d = Math.hypot(pl.x - p.x, pl.z - p.z); if (d < bd) { bd = d; target = pl; } }
+    }
+    if (target) return target;
   }
-  if (s.tray > 0) return MAP.tray;
-  return pickupPoint(want);
+  if (load > 0) return MAP.deposit;
+  return s.tray > 0 ? MAP.tray : pickupPoint(work ?? lastPick);
 }
 
 let rs = 42; Math.random = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
 let s = makeState();
-const seen = new Set<string>(), times: Record<string, number> = {};
-const dt = 1 / 30;
-while (s.time < 60 * 90 && activePads(s).length) {
+const times: Record<string, number> = {};
+const dt = 1 / 30, LIMIT = 3600 * 8;
+while (s.time < LIMIT && activePads(s).length) {
   const goal = decide(s), w = route(s, s.player, goal);
   const dx = w.x - s.player.x, dz = w.z - s.player.z, d = Math.hypot(dx, dz);
-  step(s, d < 0.12 ? { x: 0, y: 0 } : { x: dx / d, y: dz / d }, dt);
-  for (const e of s.events) if (e.type === 'unlock' && !seen.has(e.id + s.levels.speed + s.levels.cut + s.levels.carry + s.levels.brew)) { times[e.id] ??= s.time; }
+  step(s, d < (w === goal ? 0.45 : 0.05) ? { x: 0, y: 0 } : { x: dx / d, y: dz / d }, dt);
+  for (const e of s.events) if (e.type === 'unlock') times[e.id] ??= s.time;
   s.events.length = 0;
-  assert(s.coins >= 0 && s.tray >= 0 && CROPS.every(c => s.rack[c] >= 0 && s.carry[c] >= 0 && s.out[c] >= 0));
+  assert(s.coins >= 0 && s.tray >= 0 && CROPS.every(c => s.rack[c] >= 0 && s.carry[c] >= 0 && s.out[c] >= 0 && s.crates[c] >= 0));
 }
-for (const [k, v] of Object.entries(times)) console.log(k.padEnd(10), `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`);
-console.log('everything bought at', (s.time / 60).toFixed(1), 'min; customers served', s.served, 'coins', s.coins, 'tray', s.tray);
-for (const u of C.unlocks) assert(has(s, u.id), 'not purchased: ' + u.id);
-assert(activePads(s).length === 0, 'upgrades not maxed: ' + JSON.stringify(s.levels));
-assert(times.hand < 60, 'first unlock too slow');
+const fmt = (v: number) => `${Math.floor(v / 3600)}:${String(Math.floor(v / 60) % 60).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+for (const [k, v] of Object.entries(times)) console.log(fmt(v), k);
+console.log('stopped at', fmt(s.time), 'served', s.served, 'coins', s.coins, 'left', activePads(s).map(p => p.key).join(' '), JSON.stringify(s.levels));
+assert(activePads(s).length === 0, 'not everything is purchasable in time');
+assert(times['hand:green'] < 240, 'first unlock too slow');
 
 // save/load round trip
 const t = deserialize(serialize(s));
-assert.deepStrictEqual(t.unlocked, s.unlocked); assert.strictEqual(t.coins, s.coins); assert(t.porter && t.harvester && t.hand);
+assert.deepStrictEqual(t.unlocked, s.unlocked); assert.strictEqual(t.coins, s.coins);
+assert(t.porters.length === 3 && CROPS.every(c => t.hands[c] && t.harvesters[c]));
 assert.strictEqual(deserialize('{broken').coins, 0);
+// a save from the first version keeps its progress
+const old = deserialize(JSON.stringify({ v: 1, coins: 55, unlocked: ['hand', 'harvester', 'pepper'], paid: { garlic: 20 }, levels: { speed: 1, cut: 0, carry: 0, brew: 0 }, crates: { green: 3, red: 0, gold: 0 } }));
+assert.deepStrictEqual(old.unlocked, ['hand:green', 'harv:green', 'field:red']);
+assert(old.hands.green && old.harvesters.green && old.paid['field:gold'] === 20 && old.levels.profit === 0 && old.crates.star === 0 && old.coins === 55);
 
-// fences hold: push into every side of the main field from outside
+// porters must never end up inside a fence or cauldron
+const p3 = deserialize(serialize(s)); const rects = solids(p3);
+for (let i = 0; i < 30 * 600; i++) {
+  if (i % 300 === 0) for (const c of CROPS) { p3.out[c] = 30; p3.crates[c] = 0; }
+  step(p3, { x: 0, y: 0 }, dt); p3.events.length = 0;
+  for (const r of p3.porters) assert(!rects.some(q => r.x > q.x0 && r.x < q.x1 && r.z > q.z0 && r.z < q.z1), 'porter walked through something at ' + r.x.toFixed(1) + ',' + r.z.toFixed(1));
+}
+
+// fences hold: push into the side of the main field from outside
 const f = MAP.fields.green, q = { x: f.x0 - 1, z: -10 };
 for (let i = 0; i < 200; i++) { q.x += 0.1; collide(q, C.player.radius, solids(s)); }
 assert(q.x < f.x0, 'walked through fence');

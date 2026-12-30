@@ -4,9 +4,9 @@ body { position: fixed; inset: 0; }
 #game, #world-ui { position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
 #world-ui { pointer-events: none; overflow: hidden; }
 #hud { position: fixed; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
-.pill { background: #22352fdd; color: #fff6d8; border-radius: 99px; padding: 6px 14px; font-size: 22px; box-shadow: 0 3px 0 #0003; font-variant-numeric: tabular-nums; }
+.pill { background: linear-gradient(#4b4590, #2d2a5a); border: 2px solid #ffe08a; color: #fff6d8; border-radius: 99px; padding: 5px 14px; font-size: 22px; box-shadow: 0 4px 0 #0003; font-variant-numeric: tabular-nums; }
 .pill.small { font-size: 16px; }
-#menuBtn { position: fixed; left: calc(10px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); width: 42px; height: 42px; border: 0; border-radius: 12px; background: #22352fdd; color: #fff6d8; font-size: 20px; }
+#menuBtn { position: fixed; left: calc(10px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); width: 42px; height: 42px; border: 0; border-radius: 12px; background: linear-gradient(#4b4590, #2d2a5a); border: 2px solid #ffe08a; color: #fff6d8; font-size: 20px; box-shadow: 0 4px 0 #0003; }
 #menu { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; padding: 24px; z-index: 5; }
 #menu[hidden], #joy[hidden], #toast[hidden] { display: none; }
 .card { background: #fff4da; color: #2c3b33; border-radius: 20px; padding: 22px; max-width: 340px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
@@ -15,13 +15,18 @@ body { position: fixed; inset: 0; }
 #resetBtn { background: #b45a4a; }
 #joy { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: #fff3; border: 3px solid #fff8; pointer-events: none; }
 #knob { position: absolute; left: 33px; top: 33px; width: 48px; height: 48px; border-radius: 50%; background: #fffd; box-shadow: 0 3px 8px #0004; }
-#toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #22352fee; color: #fff6d8; border-radius: 14px; padding: 10px 16px; font-size: 15px; width: max-content; max-width: 88vw; text-align: center; pointer-events: none; }
+#toast { position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #2d2a5aee; color: #fff6d8; border-radius: 14px; padding: 10px 16px; font-size: 15px; width: max-content; max-width: 88vw; text-align: center; pointer-events: none; }
 .tag { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; text-align: center; }
 .bubble { background: #fff; border-radius: 14px; padding: 4px 10px; font-size: 17px; font-weight: 800; color: #2c3b33; box-shadow: 0 3px 0 #0002; }
 .bubble i { display: inline-block; width: 13px; height: 17px; border-radius: 5px 5px 7px 7px; margin-right: 5px; vertical-align: -2px; border: 2px solid #0003; }
 .face { font-size: 20px; }
 .float { font-size: 19px; font-weight: 900; color: #fff; text-shadow: 0 2px 0 #0007, 0 0 4px #0006; }
 .bar { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #fff; font-size: 12px; font-weight: 800; text-shadow: 0 1px 2px #000; }
-.bar div { display: flex; gap: 2px; background: #0007; padding: 3px; border-radius: 6px; }
+.bar div { display: flex; align-items: center; gap: 2px; background: #2d2a5acc; padding: 3px 5px; border-radius: 8px; }
+.bar em { font-style: normal; font-size: 13px; margin-right: 2px; }
 .bar s { width: 7px; height: 11px; border-radius: 2px; background: #fff3; }
 .label { font-size: 13px; font-weight: 800; color: #fff; text-shadow: 0 1px 3px #000; }
+#goal { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; align-items: center; white-space: nowrap; background: linear-gradient(#4b4590, #2d2a5a); border: 2px solid #ffe08a; color: #fff6d8; border-radius: 99px; padding: 8px 16px; font-size: 15px; font-weight: 800; pointer-events: none; }
+#goal[hidden] { display: none; }
+#goal.ready { background: linear-gradient(#58c567, #2f8f4a); }
+#goal i { display: inline-block; font-style: normal; font-size: 0; width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 16px solid #ffe08a; }

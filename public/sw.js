@@ -1,8 +1,9 @@
 // Network first, so updates show up; cache is the offline fallback.
-const CACHE = 'moonwell-v1';
+const CACHE = 'moonwell-v2';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim();
+  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
   const c = await caches.open(CACHE);
   const page = await fetch('./', { cache: 'no-cache' });
   const text = await page.clone().text();
