@@ -8,12 +8,12 @@ export const FIELDS: Record<Crop, { name: string; icon: string; color: number; p
   green: { name: 'Herb', icon: '🌿', color: 0x4fd886, price: 6, gate: 0, hand: 400, harvester: 1200, porter: 2000, col: 0, row: 0 },
   red: { name: 'Pepper', icon: '🌶️', color: 0xee4b55, price: 14, gate: 2500, hand: 1500, harvester: 4000, porter: 2200, col: -1, row: 0 },
   gold: { name: 'Garlic', icon: '🧄', color: 0xf4c93f, price: 28, gate: 8000, hand: 4000, harvester: 10000, porter: 6000, col: 1, row: 0 },
-  blue: { name: 'Blueberry', icon: '🫐', color: 0x4a7df0, price: 55, gate: 38000, hand: 16000, harvester: 40000, porter: 24000, col: 0, row: 1 },
-  violet: { name: 'Lavender', icon: '💜', color: 0xa46be8, price: 100, gate: 96000, hand: 38000, harvester: 96000, porter: 57000, col: -1, row: 1 },
-  orange: { name: 'Pumpkin', icon: '🎃', color: 0xff8a2a, price: 180, gate: 240000, hand: 88000, harvester: 220000, porter: 130000, col: 1, row: 1 },
-  pink: { name: 'Mushroom', icon: '🍄', color: 0xff79b0, price: 320, gate: 560000, hand: 190000, harvester: 480000, porter: 280000, col: 0, row: 2 },
-  frost: { name: 'Frostbell', icon: '❄️', color: 0x7ee3f0, price: 560, gate: 1300000, hand: 420000, harvester: 1000000, porter: 630000, col: -1, row: 2 },
-  star: { name: 'Starfruit', icon: '⭐', color: 0xfff07a, price: 950, gate: 2900000, hand: 880000, harvester: 2200000, porter: 1300000, col: 1, row: 2 },
+  blue: { name: 'Blueberry', icon: '🫐', color: 0x4a7df0, price: 55, gate: 51000, hand: 22000, harvester: 54000, porter: 32000, col: 0, row: 1 },
+  violet: { name: 'Lavender', icon: '💜', color: 0xa46be8, price: 100, gate: 130000, hand: 51000, harvester: 130000, porter: 77000, col: -1, row: 1 },
+  orange: { name: 'Pumpkin', icon: '🎃', color: 0xff8a2a, price: 180, gate: 320000, hand: 120000, harvester: 300000, porter: 180000, col: 1, row: 1 },
+  pink: { name: 'Mushroom', icon: '🍄', color: 0xff79b0, price: 320, gate: 760000, hand: 260000, harvester: 650000, porter: 380000, col: 0, row: 2 },
+  frost: { name: 'Frostbell', icon: '❄️', color: 0x7ee3f0, price: 560, gate: 1800000, hand: 570000, harvester: 1400000, porter: 850000, col: -1, row: 2 },
+  star: { name: 'Starfruit', icon: '⭐', color: 0xfff07a, price: 950, gate: 3900000, hand: 1200000, harvester: 3000000, porter: 1800000, col: 1, row: 2 },
 };
 
 export const CONFIG = {
@@ -31,16 +31,17 @@ export const CONFIG = {
   upgrades: {
     base: 500, growth: 2, maxLevel: 8,
     list: [
-      { id: 'buyers', name: 'Buyers', icon: '🏃', step: 0.2, x: 8.1, z: 3.3 }, // +20% customer pace per level
-      { id: 'speed', name: 'Speed', icon: '👟', step: 0.06, x: 10.2, z: 3.3 },
-      { id: 'cut', name: 'Reach', icon: '✂️', step: 0.14, x: 12.3, z: 3.3 },
-      { id: 'carry', name: 'Carry', icon: '🎒', step: 8, x: 14.4, z: 3.3 },
-      { id: 'brew', name: 'Brew', icon: '🔥', step: 0.16, x: 16.5, z: 3.3 },
-      { id: 'profit', name: 'Profit', icon: '💎', step: 0.15, x: 18.6, z: 3.3 },
+      { id: 'buyers', name: 'Buyers', icon: '🏃', step: 0.2, x: 7.2, z: 3.3 }, // +20% customer pace per level
+      { id: 'grow', name: 'Growth', icon: '🌱', step: 0.15, x: 9.25, z: 3.3 }, // +15% regrowth on every field
+      { id: 'speed', name: 'Speed', icon: '👟', step: 0.06, x: 11.3, z: 3.3 },
+      { id: 'cut', name: 'Reach', icon: '✂️', step: 0.14, x: 13.35, z: 3.3 },
+      { id: 'carry', name: 'Carry', icon: '🎒', step: 8, x: 15.4, z: 3.3 },
+      { id: 'brew', name: 'Brew', icon: '🔥', step: 0.16, x: 17.45, z: 3.3 },
+      { id: 'profit', name: 'Profit', icon: '💎', step: 0.15, x: 19.5, z: 3.3 },
     ],
   },
 };
-export type UpgradeId = 'buyers' | 'speed' | 'cut' | 'carry' | 'brew' | 'profit';
+export type UpgradeId = 'buyers' | 'grow' | 'speed' | 'cut' | 'carry' | 'brew' | 'profit';
 
 // Map layout. -z is "up" the screen. Corridors at x = ±6.75 run between the field columns.
 export type Rect = { x0: number; x1: number; z0: number; z1: number };

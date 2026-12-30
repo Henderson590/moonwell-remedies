@@ -30,7 +30,7 @@ export function makeState() {
     player: { x: 0, z: 0.4, dx: 0, dz: -1, moving: false } as Actor,
     carry: zero(), rack: zero(), out: zero(), crates: zero(), brewT: zero(),
     unlocked: [] as string[], paid: {} as Record<string, number>,
-    levels: { buyers: 0, speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
+    levels: { buyers: 0, grow: 0, speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
     served: 0, delivered: false,
     plants,
     customers: [] as Customer[], nextId: 1,
@@ -55,6 +55,7 @@ export const brewTime = (s: State) => C.brew.time / (1 + s.levels.brew * step_('
 export const price = (s: State, c: Crop) => Math.round(FIELDS[c].price * (1 + s.levels.profit * step_('profit')));
 // How fast customers arrive, step up and load their baskets.
 export const buyerPace = (s: State) => 1 + s.levels.buyers * step_('buyers');
+export const growRate = (s: State) => 1 + s.levels.grow * step_('grow');
 export const upgradeCost = (level: number) => Math.round(C.upgrades.base * C.upgrades.growth ** level);
 export const porterLoad = (s: State) => C.porter.load + s.levels.carry * C.porter.loadPerCarry;
 
@@ -147,7 +148,8 @@ export function step(s: State, input: { x: number; y: number }, dt: number) {
   s.time += dt;
   const T = s.timers, p = s.player;
   for (const k of ['swing', 'xfer', 'spawn', 'take', 'pad', 'tray'] as const) T[k] -= dt;
-  for (const c of CROPS) for (const pl of s.plants[c]) if (pl.regrow > 0) pl.regrow = Math.max(0, pl.regrow - dt);
+  const grown = dt * growRate(s);
+  for (const c of CROPS) for (const pl of s.plants[c]) if (pl.regrow > 0) pl.regrow = Math.max(0, pl.regrow - grown);
 
   // --- player movement
   let mag = Math.hypot(input.x, input.y);
@@ -305,7 +307,7 @@ function stepHelpers(s: State, dt: number) {
   for (const c of CROPS) {
     const f = MAP.fields[c], full = s.rack[c] >= C.brew.rackCap, h = s.hands[c];
     if (h) {
-      h.t -= dt;
+      h.t -= dt * growRate(s); // helpers quicken along with the crops
       if (!h.target || h.target.regrow > 0) {
         let bd = 1e9; h.target = null;
         for (const pl of s.plants[c]) if (pl.regrow <= 0) { const d = dist(pl, h); if (d < bd) { bd = d; h.target = pl; } }
@@ -313,7 +315,7 @@ function stepHelpers(s: State, dt: number) {
       if (!h.target || full) h.moving = false;
       else {
         const d = dist(h.target, h);
-        if (d > 0.4) moveTo(h, h.target, C.hand.speed, dt);
+        if (d > 0.4) moveTo(h, h.target, C.hand.speed * growRate(s), dt);
         if (d < C.hand.cutRadius && h.t <= 0) { cutWhere(s, c, pl => dist(pl, h) < C.hand.cutRadius, h.x, h.z, C.hand.cutRadius, false); h.t = C.hand.swingEvery; }
       }
     }
@@ -322,7 +324,7 @@ function stepHelpers(s: State, dt: number) {
       const w = C.harvester.halfWidth;
       m.moving = !full;
       if (!full) {
-        m.x += m.dir * C.harvester.speed * dt; m.dx = m.dir;
+        m.x += m.dir * C.harvester.speed * growRate(s) * dt; m.dx = m.dir;
         if (m.x > f.x1 - 1 || m.x < f.x0 + 1) {
           m.x = Math.max(f.x0 + 1, Math.min(f.x1 - 1, m.x)); m.dir *= -1; m.z += w * 2;
           if (m.z > f.z1 - 0.4) m.z = f.z0 + w;

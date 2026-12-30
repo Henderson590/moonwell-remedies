@@ -68,6 +68,7 @@ function news(id: string) {
   if (kind === 'hand') return `${name} field hand hired.`;
   if (kind === 'harv') return `${name} harvester is running.`;
   if (kind === 'porter') return `${name} porter hired. They restock that crate.`;
+  if (kind === 'up' && crop === 'grow') return 'Every field grows faster, and your helpers keep up.';
   if (kind === 'up') return crop === 'buyers' ? 'Customers now shop faster.' : 'Upgraded!';
   if (id === 'cashier') return 'The cashier sends coins straight to you.';
   return '';
