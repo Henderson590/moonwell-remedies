@@ -86,7 +86,7 @@ assert.strictEqual(deserialize('{broken').coins, 0);
 // a save from the first version keeps its progress
 const old = deserialize(JSON.stringify({ v: 1, coins: 55, unlocked: ['hand', 'harvester', 'pepper'], paid: { garlic: 20 }, levels: { speed: 1, cut: 0, carry: 0, brew: 0 }, crates: { green: 3, red: 0, gold: 0 } }));
 assert.deepStrictEqual(old.unlocked, ['hand:green', 'harv:green', 'field:red']);
-assert(old.hands.green && old.harvesters.green && old.paid['field:gold'] === 20 && old.levels.profit === 0 && old.crates.star === 0 && old.coins === 55);
+assert(old.hands.green && old.harvesters.green && old.paid['field:gold'] === 20 && old.levels.profit === 0 && old.levels.buyers === 0 && old.crates.star === 0 && old.coins === 55);
 
 // porters must never end up inside a fence or cauldron
 const p3 = deserialize(serialize(s)); const rects = solids(p3);

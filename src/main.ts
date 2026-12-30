@@ -64,10 +64,10 @@ function say(text: string) { toast.textContent = text; toast.hidden = false; cle
 function news(id: string) {
   const [kind, crop] = id.split(':');
   const name = crop ? FIELDS[crop as keyof typeof FIELDS]?.name : '';
-  if (kind === 'field') return `${name} field open! Its tonics sell for more.`;
+  if (kind === 'field') return `${name} field open! Customers now buy bigger orders.`;
   if (kind === 'hand') return `${name} field hand hired.`;
   if (kind === 'harv') return `${name} harvester is running.`;
-  if (kind === 'up') return 'Upgraded!';
+  if (kind === 'up') return crop === 'buyers' ? 'Customers now shop faster.' : 'Upgraded!';
   if (id === 'cashier') return 'The cashier sends coins straight to you.';
   return 'A porter now carries tonics to the counter.';
 }

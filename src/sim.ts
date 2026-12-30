@@ -30,7 +30,7 @@ export function makeState() {
     player: { x: 0, z: 0.4, dx: 0, dz: -1, moving: false } as Actor,
     carry: zero(), rack: zero(), out: zero(), crates: zero(), brewT: zero(),
     unlocked: [] as string[], paid: {} as Record<string, number>,
-    levels: { speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
+    levels: { buyers: 0, speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
     served: 0, delivered: false,
     plants,
     customers: [] as Customer[], nextId: 1,
@@ -53,6 +53,8 @@ export const cutRadius = (s: State) => C.player.cutRadius + s.levels.cut * step_
 export const moveSpeed = (s: State) => C.player.speed * (1 + s.levels.speed * step_('speed'));
 export const brewTime = (s: State) => C.brew.time / (1 + s.levels.brew * step_('brew'));
 export const price = (s: State, c: Crop) => Math.round(FIELDS[c].price * (1 + s.levels.profit * step_('profit')));
+// How fast customers arrive, step up and load their baskets.
+export const buyerPace = (s: State) => 1 + s.levels.buyers * step_('buyers');
 export const upgradeCost = (level: number) => Math.round(C.upgrades.base * C.upgrades.growth ** level);
 export const porterLoad = (s: State) => C.porter.load + s.levels.carry * C.porter.loadPerCarry;
 
@@ -209,29 +211,31 @@ const stocked = (s: State) => CROPS.filter(c => s.crates[c] > 0);
 const pickOne = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 
 function stepCustomers(s: State, dt: number) {
-  const q = C.queue, waiting = s.customers.filter(c => !c.served);
+  const q = C.queue, pace = buyerPace(s), waiting = s.customers.filter(c => !c.served);
   if (waiting.length < q.max && s.timers.spawn <= 0) {
     const open = openCrops(s), have = stocked(s);
     // Mostly ask for what is on the counter, sometimes for something that needs fetching.
     const crop = have.length && Math.random() < 0.7 ? pickOne(have) : pickOne(open);
-    const max = q.maxOrder + (open.length - 1) * q.orderPerField;
-    const want = q.minOrder + Math.floor(Math.random() * (max - q.minOrder + 1));
+    // Every field opened makes the village hungrier.
+    const min = q.minOrder + (open.length - 1) * q.minPerField, max = q.maxOrder + (open.length - 1) * q.maxPerField;
+    const want = min + Math.floor(Math.random() * (max - min + 1));
     s.customers.push({ id: s.nextId++, x: MAP.queueStart.x, z: MAP.bounds.z1, crop, want, got: 0, served: false, wait: 0, hue: Math.random() });
-    s.timers.spawn = q.spawnEvery;
+    s.timers.spawn = q.spawnEvery / pace;
   }
   let i = 0;
   for (const c of s.customers) {
     if (c.served) {
       // Step below the queue line, then walk off to the right.
-      if (c.z < MAP.queueStart.z + 0.9 && c.x < 1) c.z += 3.5 * dt; else c.x += 3.5 * dt;
+      if (c.z < MAP.queueStart.z + 0.9 && c.x < 1) c.z += 3.5 * pace * dt; else c.x += 3.5 * pace * dt;
       continue;
     }
     const tz = MAP.queueStart.z + i * 1.2;
-    c.z = Math.max(tz, c.z - 4.5 * dt);
+    c.z = Math.max(tz, c.z - 4.5 * pace * dt);
     if (i === 0 && c.z - tz < 0.05) {
       if (s.crates[c.crop] > 0) {
         if (s.timers.take <= 0) {
-          s.crates[c.crop]--; c.got++; s.timers.take = q.takeEvery;
+          const n = Math.min(Math.round(pace), s.crates[c.crop], c.want - c.got);
+          s.crates[c.crop] -= n; c.got += n; s.timers.take = q.takeEvery;
           s.events.push({ type: 'fly', item: c.crop, from: { x: crateX(c.crop), z: MAP.counter.z }, to: c, fromY: 1.3, toY: 1.2 });
         }
       } else {
