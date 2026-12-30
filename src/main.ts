@@ -67,9 +67,10 @@ function news(id: string) {
   if (kind === 'field') return `${name} field open! Customers now buy bigger orders.`;
   if (kind === 'hand') return `${name} field hand hired.`;
   if (kind === 'harv') return `${name} harvester is running.`;
+  if (kind === 'porter') return `${name} porter hired. They restock that crate.`;
   if (kind === 'up') return crop === 'buyers' ? 'Customers now shop faster.' : 'Upgraded!';
   if (id === 'cashier') return 'The cashier sends coins straight to you.';
-  return 'A porter now carries tonics to the counter.';
+  return '';
 }
 if (!saved) say('Drag anywhere to walk. Follow the yellow arrow.');
 else if (JSON.parse(saved).v === 1) say('Big update: 9 fields, each with its own helpers. Your progress carried over.');

@@ -4,16 +4,16 @@ export const CROPS: Crop[] = ['green', 'red', 'gold', 'blue', 'violet', 'orange'
 export const perCrop = <T>(f: (c: Crop, i: number) => T) => Object.fromEntries(CROPS.map((c, i) => [c, f(c, i)])) as Record<Crop, T>;
 
 // Fields in the order they open. col: -1 left, 0 centre, 1 right. row: 0 nearest the shop.
-export const FIELDS: Record<Crop, { name: string; icon: string; color: number; price: number; gate: number; hand: number; harvester: number; col: number; row: number }> = {
-  green: { name: 'Herb', icon: '🌿', color: 0x4fd886, price: 6, gate: 0, hand: 400, harvester: 1200, col: 0, row: 0 },
-  red: { name: 'Pepper', icon: '🌶️', color: 0xee4b55, price: 14, gate: 2500, hand: 1500, harvester: 4000, col: -1, row: 0 },
-  gold: { name: 'Garlic', icon: '🧄', color: 0xf4c93f, price: 28, gate: 8000, hand: 4000, harvester: 10000, col: 1, row: 0 },
-  blue: { name: 'Blueberry', icon: '🫐', color: 0x4a7df0, price: 55, gate: 38000, hand: 16000, harvester: 40000, col: 0, row: 1 },
-  violet: { name: 'Lavender', icon: '💜', color: 0xa46be8, price: 100, gate: 96000, hand: 38000, harvester: 96000, col: -1, row: 1 },
-  orange: { name: 'Pumpkin', icon: '🎃', color: 0xff8a2a, price: 180, gate: 240000, hand: 88000, harvester: 220000, col: 1, row: 1 },
-  pink: { name: 'Mushroom', icon: '🍄', color: 0xff79b0, price: 320, gate: 560000, hand: 190000, harvester: 480000, col: 0, row: 2 },
-  frost: { name: 'Frostbell', icon: '❄️', color: 0x7ee3f0, price: 560, gate: 1300000, hand: 420000, harvester: 1000000, col: -1, row: 2 },
-  star: { name: 'Starfruit', icon: '⭐', color: 0xfff07a, price: 950, gate: 2900000, hand: 880000, harvester: 2200000, col: 1, row: 2 },
+export const FIELDS: Record<Crop, { name: string; icon: string; color: number; price: number; gate: number; hand: number; harvester: number; porter: number; col: number; row: number }> = {
+  green: { name: 'Herb', icon: '🌿', color: 0x4fd886, price: 6, gate: 0, hand: 400, harvester: 1200, porter: 2000, col: 0, row: 0 },
+  red: { name: 'Pepper', icon: '🌶️', color: 0xee4b55, price: 14, gate: 2500, hand: 1500, harvester: 4000, porter: 2200, col: -1, row: 0 },
+  gold: { name: 'Garlic', icon: '🧄', color: 0xf4c93f, price: 28, gate: 8000, hand: 4000, harvester: 10000, porter: 6000, col: 1, row: 0 },
+  blue: { name: 'Blueberry', icon: '🫐', color: 0x4a7df0, price: 55, gate: 38000, hand: 16000, harvester: 40000, porter: 24000, col: 0, row: 1 },
+  violet: { name: 'Lavender', icon: '💜', color: 0xa46be8, price: 100, gate: 96000, hand: 38000, harvester: 96000, porter: 57000, col: -1, row: 1 },
+  orange: { name: 'Pumpkin', icon: '🎃', color: 0xff8a2a, price: 180, gate: 240000, hand: 88000, harvester: 220000, porter: 130000, col: 1, row: 1 },
+  pink: { name: 'Mushroom', icon: '🍄', color: 0xff79b0, price: 320, gate: 560000, hand: 190000, harvester: 480000, porter: 280000, col: 0, row: 2 },
+  frost: { name: 'Frostbell', icon: '❄️', color: 0x7ee3f0, price: 560, gate: 1300000, hand: 420000, harvester: 1000000, porter: 630000, col: -1, row: 2 },
+  star: { name: 'Starfruit', icon: '⭐', color: 0xfff07a, price: 950, gate: 2900000, hand: 880000, harvester: 2200000, porter: 1300000, col: 1, row: 2 },
 };
 
 export const CONFIG = {
@@ -26,10 +26,7 @@ export const CONFIG = {
   harvester: { speed: 1.9, halfWidth: 1.2 },
   porter: { speed: 4.6, load: 14, loadPerCarry: 3 },
   business: [
-    { id: 'porter', name: 'Porter', cost: 3000, icon: '🧺', x: -6.6, z: 3.5 },
-    { id: 'cashier', name: 'Cashier', cost: 12000, icon: '💰', x: -9, z: 3.5 },
-    { id: 'porter2', name: 'Porter 2', cost: 30000, icon: '🧺', x: -11.4, z: 3.5 },
-    { id: 'porter3', name: 'Porter 3', cost: 250000, icon: '🧺', x: -13.8, z: 3.5 },
+    { id: 'cashier', name: 'Cashier', cost: 12000, icon: '💰', x: -6.6, z: 3.5 },
   ],
   upgrades: {
     base: 500, growth: 2, maxLevel: 8,

@@ -36,7 +36,7 @@ export function makeState() {
     customers: [] as Customer[], nextId: 1,
     hands: {} as Partial<Record<Crop, Hand>>,
     harvesters: {} as Partial<Record<Crop, Harvester>>,
-    porters: [] as Porter[],
+    porters: {} as Partial<Record<Crop, Porter>>,
     timers: { swing: 0, xfer: 0, spawn: 0, pad: 0, tray: 0, take: 0, dwell: 0 },
     events: [] as Ev[],
   };
@@ -70,6 +70,7 @@ export function activePads(s: State): Pad[] {
     if (!cropOpen(s, c)) continue;
     if (!has(s, 'hand:' + c)) add('hand:' + c, at, f.hand, '🧑‍🌾', f.name + ' hand');
     else if (!has(s, 'harv:' + c)) add('harv:' + c, at, f.harvester, '🚜', 'Harvester');
+    else if (!has(s, 'porter:' + c)) add('porter:' + c, at, f.porter, '🧺', f.name + ' porter');
   }
   // Shop staff appear one at a time once the first field hand is hired.
   if (has(s, 'hand:green')) {
@@ -282,13 +283,13 @@ export function spawnHelpers(s: State) {
     if (has(s, 'hand:' + c)) s.hands[c] ??= { x: f.x0 + 1, z: f.z1 - 1, dx: 1, dz: 0, moving: false, t: 0, target: null };
     if (has(s, 'harv:' + c)) s.harvesters[c] ??= { x: f.x0 + 1, z: f.z0 + C.harvester.halfWidth, dx: 1, dz: 0, moving: true, dir: 1 };
   }
-  const n = ['porter', 'porter2', 'porter3'].filter(id => has(s, id)).length;
-  while (s.porters.length < n) s.porters.push({ x: -5 - s.porters.length, z: 2, dx: 0, dz: 1, moving: false, load: zero(), job: 'fetch', crop: 'green', t: 0, path: [] });
+  for (const c of openCrops(s)) if (has(s, 'porter:' + c))
+    s.porters[c] ??= { x: crateX(c), z: MAP.deposit.z - 0.4, dx: 0, dz: -1, moving: false, load: zero(), job: 'fetch', crop: c, t: 0, path: porterRoute(c, false) };
 }
 
 // Walking route between a cauldron and the counter that stays clear of fences.
 function porterRoute(c: Crop, toShop: boolean): P[] {
-  const at = pickupPoint(c), shop = { x: -3, z: MAP.deposit.z - 0.4 };
+  const at = pickupPoint(c), shop = { x: crateX(c), z: MAP.deposit.z - 0.4 };
   const lane = FIELDS[c].col < 0 ? -MAP.corridor : MAP.corridor;
   const path = FIELDS[c].row === 0 ? [at, shop] : [at, { x: lane, z: at.z }, { x: lane, z: 0.8 }, shop];
   return toShop ? path.slice(1) : path.slice(0, -1).reverse();
@@ -330,37 +331,30 @@ function stepHelpers(s: State, dt: number) {
       }
     }
   }
-  for (const r of s.porters) stepPorter(s, r, dt);
+  for (const c of CROPS) { const r = s.porters[c]; if (r) stepPorter(s, r, dt); }
 }
 
+// Each porter only ever handles one tonic: wait at its cauldron, fill up, restock its crate.
 function stepPorter(s: State, r: Porter, dt: number) {
   r.t -= dt;
-  const load = CROPS.reduce((n, c) => n + r.load[c], 0), speed = C.porter.speed * (1 + s.levels.speed * step_('speed'));
+  const c = r.crop, speed = C.porter.speed * (1 + s.levels.speed * step_('speed'));
+  if (!follow(r, speed, dt)) return;
   if (r.job === 'fetch') {
-    if (!r.path.length && dist(r, pickupPoint(r.crop)) > 0.1) {
-      // Pick the most needed tonic that no other porter is already after.
-      const front = s.customers.find(c => !c.served);
-      const taken = s.porters.filter(o => o !== r && o.job === 'fetch').map(o => o.crop);
-      const need = (c: Crop) => (s.crates[c] < 8 ? 100 : 0) + (front?.crop === c && s.crates[c] === 0 ? 1000 : 0) + Math.min(s.out[c], 20) - s.crates[c];
-      const best = openCrops(s).filter(c => s.out[c] > 0 && s.crates[c] < C.queue.crateCap && !taken.includes(c)).sort((a, b) => need(b) - need(a))[0];
-      if (!best) { r.moving = false; return; }
-      r.crop = best; r.path = porterRoute(best, false);
+    if (s.out[c] > 0 && r.load[c] < porterLoad(s)) {
+      if (r.t <= 0) { s.out[c]--; r.load[c]++; r.t = C.transfer.tonicEvery; }
+    } else if (r.load[c] > 0 && s.crates[c] < C.queue.crateCap) { r.job = 'bring'; r.path = porterRoute(c, true); }
+  } else if (r.load[c] > 0) {
+    if (s.crates[c] < C.queue.crateCap && r.t <= 0) {
+      r.load[c]--; s.crates[c]++; s.delivered = true; r.t = C.transfer.tonicEvery;
+      s.events.push({ type: 'fly', item: c, from: r, to: { x: crateX(c), z: MAP.counter.z }, fromY: 1.4, toY: 1.2 });
     }
-    if (follow(r, speed, dt)) {
-      if (s.out[r.crop] > 0 && load < porterLoad(s)) { if (r.t <= 0) { s.out[r.crop]--; r.load[r.crop]++; r.t = C.transfer.tonicEvery; } }
-      else if (load > 0) { r.job = 'bring'; r.path = porterRoute(r.crop, true); }
-      else { r.job = 'bring'; r.path = porterRoute(r.crop, true); } // nothing there: walk back first
-    }
-  } else if (follow(r, speed, dt) && r.t <= 0) {
-    const c = CROPS.find(k => r.load[k] > 0 && s.crates[k] < C.queue.crateCap);
-    if (c) { r.load[c]--; s.crates[c]++; s.delivered = true; r.t = C.transfer.tonicEvery; s.events.push({ type: 'fly', item: c, from: r, to: { x: crateX(c), z: MAP.counter.z }, fromY: 1.4, toY: 1.2 }); }
-    else if (load === 0) { r.job = 'fetch'; r.crop = 'green'; }
-  }
+  } else { r.job = 'fetch'; r.path = porterRoute(c, false); }
 }
+
 // --- save / load
 const KEYS = ['time', 'coins', 'tray', 'carry', 'rack', 'out', 'crates', 'unlocked', 'paid', 'levels', 'served', 'delivered'] as const;
-const OLD_IDS: Record<string, string> = { hand: 'hand:green', harvester: 'harv:green', pepper: 'field:red', garlic: 'field:gold' };
-export const serialize = (s: State) => JSON.stringify({ v: 2, ...Object.fromEntries(KEYS.map(k => [k, s[k]])), porterLoads: s.porters.map(r => r.load), px: s.player.x, pz: s.player.z });
+const OLD_IDS: Record<string, string> = { hand: 'hand:green', harvester: 'harv:green', pepper: 'field:red', garlic: 'field:gold', porter: 'porter:green', porter2: 'porter:red', porter3: 'porter:gold' };
+export const serialize = (s: State) => JSON.stringify({ v: 2, ...Object.fromEntries(KEYS.map(k => [k, s[k]])), porterLoads: Object.values(s.porters).map(r => r.load), px: s.player.x, pz: s.player.z });
 export function deserialize(text: string | null): State {
   const s = makeState();
   if (!text) return s;
@@ -374,6 +368,8 @@ export function deserialize(text: string | null): State {
       else (s as any)[k] = d[k];
     }
     s.unlocked = s.unlocked.map(id => OLD_IDS[id] ?? id);
+    // Half-paid shared porters are refunded, since porter prices changed.
+    for (const k of ['porter', 'porter2', 'porter3']) if (s.paid[k]) { s.coins += s.paid[k]; delete s.paid[k]; }
     s.paid = Object.fromEntries(Object.entries(s.paid).map(([k, v]) => [OLD_IDS[k] ?? k, v]));
     // Whatever porters were holding goes back onto the counter.
     for (const load of d.porterLoads ?? (d.porterLoad ? [d.porterLoad] : [])) for (const c of CROPS) s.crates[c] += load[c] ?? 0;

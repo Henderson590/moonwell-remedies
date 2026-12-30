@@ -81,19 +81,29 @@ assert(times['hand:green'] < 240, 'first unlock too slow');
 // save/load round trip
 const t = deserialize(serialize(s));
 assert.deepStrictEqual(t.unlocked, s.unlocked); assert.strictEqual(t.coins, s.coins);
-assert(t.porters.length === 3 && CROPS.every(c => t.hands[c] && t.harvesters[c]));
+assert(CROPS.every(c => t.hands[c] && t.harvesters[c] && t.porters[c]));
 assert.strictEqual(deserialize('{broken').coins, 0);
 // a save from the first version keeps its progress
 const old = deserialize(JSON.stringify({ v: 1, coins: 55, unlocked: ['hand', 'harvester', 'pepper'], paid: { garlic: 20 }, levels: { speed: 1, cut: 0, carry: 0, brew: 0 }, crates: { green: 3, red: 0, gold: 0 } }));
 assert.deepStrictEqual(old.unlocked, ['hand:green', 'harv:green', 'field:red']);
 assert(old.hands.green && old.harvesters.green && old.paid['field:gold'] === 20 && old.levels.profit === 0 && old.levels.buyers === 0 && old.crates.star === 0 && old.coins === 55);
 
+// shared porters from the last version become field porters
+const mid = deserialize(JSON.stringify({ v: 2, coins: 10, unlocked: ['field:red', 'porter', 'porter2'], paid: { porter3: 500 } }));
+assert.deepStrictEqual(mid.unlocked, ['field:red', 'porter:green', 'porter:red']);
+assert(mid.porters.green && mid.porters.red && !mid.porters.gold && mid.coins === 510 && !mid.paid['porter:gold']);
+
+// each porter restocks only its own crate
+const solo = deserialize(JSON.stringify({ v: 2, unlocked: ['field:red', 'porter:red'], out: { green: 20, red: 20 } }));
+for (let i = 0; i < 30 * 20; i++) step(solo, { x: 0, y: 0 }, 1 / 30);
+assert(solo.out.green + solo.crates.green + solo.carry.green === 20 && solo.crates.green === 0 && solo.out.red === 0, 'porter handled the wrong tonic');
+
 // porters must never end up inside a fence or cauldron
 const p3 = deserialize(serialize(s)); const rects = solids(p3);
 for (let i = 0; i < 30 * 600; i++) {
   if (i % 300 === 0) for (const c of CROPS) { p3.out[c] = 30; p3.crates[c] = 0; }
   step(p3, { x: 0, y: 0 }, dt); p3.events.length = 0;
-  for (const r of p3.porters) assert(!rects.some(q => r.x > q.x0 && r.x < q.x1 && r.z > q.z0 && r.z < q.z1), 'porter walked through something at ' + r.x.toFixed(1) + ',' + r.z.toFixed(1));
+  for (const r of Object.values(p3.porters)) assert(!rects.some(q => r.x > q.x0 && r.x < q.x1 && r.z > q.z0 && r.z < q.z1), 'porter walked through something at ' + r.x.toFixed(1) + ',' + r.z.toFixed(1));
 }
 
 // fences hold: push into the side of the main field from outside

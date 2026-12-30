@@ -102,7 +102,7 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
   // --- characters
   const hero = add(M.person(0x6a55c8, { hat: 0x40317f, hero: true, apron: 0xfff1cf }));
   const hands = perCrop(c => add(M.person(FIELDS[c].color, { hat: 0xe8c56a })));
-  const porters = [0xe0784a, 0x3f9fc0, 0x7f9f3f].map(col => ({ g: add(M.person(col, { hair: 0x5a3a22, apron: 0xfff1cf })), stack: add(new THREE.Group()) }));
+  const porters = perCrop(c => ({ g: add(M.person(FIELDS[c].color, { hair: 0x5a3a22, apron: 0xfff1cf })), stack: add(new THREE.Group()) }));
   const cashier = add(M.person(0xd864a0, { hair: 0x2f2a28, apron: 0xffd23f }), MAP.tray.x + 0.2, 0, MAP.tray.z + 1.25);
   cashier.rotation.y = Math.PI;
   const machines = perCrop(c => add(M.harvester(FIELDS[c].color)));
@@ -277,11 +277,11 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
       }
       const g = gates[c]; if (g) g.visible = !cropOpen(state, c);
     }
-    porters.forEach((v, i) => {
-      const r = state.porters[i];
+    for (const c of CROPS) {
+      const v = porters[c], r = state.porters[c];
       v.g.visible = v.stack.visible = !!r;
       if (r) { place(v.g, r, t); fillStack(v.stack, r.load); layStack(v.stack, r, t, 2, 0.48, 0.27); }
-    });
+    }
     cashier.visible = has(state, 'cashier');
 
     let puff = 0;
