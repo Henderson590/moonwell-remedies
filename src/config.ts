@@ -31,6 +31,8 @@ export const CONFIG = {
   upgrades: {
     base: 500, growth: 2, maxLevel: 8,
     list: [
+      { id: 'pspeed', name: 'Porter speed', icon: '🥾', step: 0.12, x: -9.2, z: 3.4 },
+      { id: 'pload', name: 'Porter carry', icon: '📦', step: 6, x: -11.4, z: 3.4 },
       { id: 'buyers', name: 'Buyers', icon: '🏃', step: 0.2, x: 7.2, z: 3.3 }, // +20% customer pace per level
       { id: 'grow', name: 'Growth', icon: '🌱', step: 0.15, x: 9.25, z: 3.3 }, // +15% regrowth on every field
       { id: 'speed', name: 'Speed', icon: '👟', step: 0.06, x: 11.3, z: 3.3 },
@@ -41,7 +43,7 @@ export const CONFIG = {
     ],
   },
 };
-export type UpgradeId = 'buyers' | 'grow' | 'speed' | 'cut' | 'carry' | 'brew' | 'profit';
+export type UpgradeId = 'buyers' | 'grow' | 'speed' | 'cut' | 'carry' | 'brew' | 'profit' | 'pspeed' | 'pload';
 
 // Map layout. -z is "up" the screen. Corridors at x = ±6.75 run between the field columns.
 export type Rect = { x0: number; x1: number; z0: number; z1: number };

@@ -30,7 +30,7 @@ export function makeState() {
     player: { x: 0, z: 0.4, dx: 0, dz: -1, moving: false } as Actor,
     carry: zero(), rack: zero(), out: zero(), crates: zero(), brewT: zero(),
     unlocked: [] as string[], paid: {} as Record<string, number>,
-    levels: { buyers: 0, grow: 0, speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
+    levels: { pspeed: 0, pload: 0, buyers: 0, grow: 0, speed: 0, cut: 0, carry: 0, brew: 0, profit: 0 } as Record<UpgradeId, number>,
     served: 0, delivered: false,
     plants,
     customers: [] as Customer[], nextId: 1,
@@ -57,7 +57,11 @@ export const price = (s: State, c: Crop) => Math.round(FIELDS[c].price * (1 + s.
 export const buyerPace = (s: State) => 1 + s.levels.buyers * step_('buyers');
 export const growRate = (s: State) => 1 + s.levels.grow * step_('grow');
 export const upgradeCost = (level: number) => Math.round(C.upgrades.base * C.upgrades.growth ** level);
-export const porterLoad = (s: State) => C.porter.load + s.levels.carry * C.porter.loadPerCarry;
+// The player's Speed and Carry upgrades help porters too; the porter upgrades stack on top.
+export const porterLoad = (s: State) => C.porter.load + s.levels.carry * C.porter.loadPerCarry + s.levels.pload * step_('pload');
+export const porterSpeed = (s: State) => C.porter.speed * (1 + s.levels.speed * step_('speed') + s.levels.pspeed * step_('pspeed'));
+// Crates deepen with porter carry, so a big delivery has somewhere to go.
+export const crateCap = (s: State) => C.queue.crateCap + s.levels.pload * step_('pload');
 
 export type Pad = { key: string; x: number; z: number; cost: number; paid: number; icon: string; name: string; level?: number };
 export function activePads(s: State): Pad[] {
@@ -78,9 +82,12 @@ export function activePads(s: State): Pad[] {
     const b = C.business.find(u => !has(s, u.id));
     if (b) add(b.id, b, b.cost, b.icon, b.name);
   }
-  if (has(s, 'harv:green')) for (const u of C.upgrades.list) {
+  const hasPorter = CROPS.some(c => has(s, 'porter:' + c));
+  for (const u of C.upgrades.list) {
     const id = u.id as UpgradeId, level = s.levels[id];
-    if (level < C.upgrades.maxLevel) add('up:' + id, u, upgradeCost(level), u.icon, u.name, level);
+    // Porter upgrades need a porter; the rest open with the first harvester.
+    const ready = id === 'pspeed' || id === 'pload' ? hasPorter : has(s, 'harv:green');
+    if (ready && level < C.upgrades.maxLevel) add('up:' + id, u, upgradeCost(level), u.icon, u.name, level);
   }
   return pads;
 }
@@ -190,7 +197,7 @@ export function step(s: State, input: { x: number; y: number }, dt: number) {
   // --- deliver to counter crates
   const D = MAP.deposit;
   if (T.xfer <= 0 && Math.abs(p.x - D.x) < D.halfW && Math.abs(p.z - D.z) < D.halfD) for (const c of CROPS) {
-    if (s.carry[c] > 0 && s.crates[c] < C.queue.crateCap) {
+    if (s.carry[c] > 0 && s.crates[c] < crateCap(s)) {
       s.carry[c]--; s.crates[c]++; s.delivered = true; T.xfer = C.transfer.tonicEvery;
       s.events.push({ type: 'fly', item: c, from: p, to: MAP.counter, fromY: 1.8, toY: 1.1 }, { type: 'sound', name: 'drop' });
       break;
@@ -339,14 +346,14 @@ function stepHelpers(s: State, dt: number) {
 // Each porter only ever handles one tonic: wait at its cauldron, fill up, restock its crate.
 function stepPorter(s: State, r: Porter, dt: number) {
   r.t -= dt;
-  const c = r.crop, speed = C.porter.speed * (1 + s.levels.speed * step_('speed'));
+  const c = r.crop, speed = porterSpeed(s);
   if (!follow(r, speed, dt)) return;
   if (r.job === 'fetch') {
     if (s.out[c] > 0 && r.load[c] < porterLoad(s)) {
       if (r.t <= 0) { s.out[c]--; r.load[c]++; r.t = C.transfer.tonicEvery; }
-    } else if (r.load[c] > 0 && s.crates[c] < C.queue.crateCap) { r.job = 'bring'; r.path = porterRoute(c, true); }
+    } else if (r.load[c] > 0 && s.crates[c] < crateCap(s)) { r.job = 'bring'; r.path = porterRoute(c, true); }
   } else if (r.load[c] > 0) {
-    if (s.crates[c] < C.queue.crateCap && r.t <= 0) {
+    if (s.crates[c] < crateCap(s) && r.t <= 0) {
       r.load[c]--; s.crates[c]++; s.delivered = true; r.t = C.transfer.tonicEvery;
       s.events.push({ type: 'fly', item: c, from: r, to: { x: crateX(c), z: MAP.counter.z }, fromY: 1.4, toY: 1.2 });
     }
