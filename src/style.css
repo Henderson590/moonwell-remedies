@@ -55,3 +55,6 @@ body { position: fixed; inset: 0; }
 @keyframes bob { from { transform: translateY(6px) rotate(-6deg); } to { transform: translateY(-10px) rotate(6deg); } }
 .track { width: 70%; max-width: 280px; height: 16px; border-radius: 99px; background: #0006; border: 2px solid #fff9; overflow: hidden; }
 #loadFill { height: 100%; width: 0; background: linear-gradient(90deg, #ffd23f, #fff1a8); transition: width 0.6s ease; }
+#welcome { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; padding: 24px; z-index: 7; }
+#welcome[hidden], #awayCap[hidden] { display: none; }
+#awayCoins { font-size: 36px; font-weight: 900; color: #b0761a; }

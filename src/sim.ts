@@ -394,6 +394,17 @@ function stepAway(s: State, dt: number) {
   s.coins += whole; s.awayBank -= whole;
 }
 
+// --- idle money
+/** Pays out for time the game was closed. Every region counts, including the one you are in. */
+export function collectOffline(s: State, seconds: number) {
+  const o = C.offline;
+  if (!(seconds >= o.minSeconds)) return { coins: 0, seconds: 0 };
+  const paid = Math.min(seconds, o.maxHours * 3600);
+  const coins = Math.floor(s.owned.reduce((n, id) => n + incomeRate(s, id), 0) * paid * o.share);
+  s.coins += coins;
+  return { coins, seconds: paid };
+}
+
 // --- travelling
 const pick = (s: State): RegionSave => {
   const out = JSON.parse(JSON.stringify(Object.fromEntries(REGION_KEYS.map(k => [k, s[k]])))) as RegionSave;

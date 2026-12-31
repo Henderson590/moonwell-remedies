@@ -1,5 +1,6 @@
 import './style.css';
-import { step, deserialize, serialize, carried, carryLimit, activePads, cropOpen, travel, buyRegion, incomeRate, awayIncome, type State } from './sim';
+import { step, deserialize, serialize, carried, carryLimit, activePads, cropOpen, travel, buyRegion, incomeRate, awayIncome, collectOffline, type State } from './sim';
+import { CONFIG } from './config';
 import { CROPS } from './config';
 import { REGIONS, fieldsOf, regionById } from './regions';
 import { makeView, makeRenderer, short, PORTAL } from './view';
@@ -16,9 +17,12 @@ const renderer = makeRenderer($<HTMLCanvasElement>('game'));
 let view = makeView(renderer, $('world-ui'), state);
 
 let resetting = false;
-const save = () => { if (resetting) return; try { localStorage.setItem(SAVE, serialize(state)); } catch { /* ignore */ } };
-setInterval(save, 3000);
-addEventListener('pagehide', save);
+const save = (leaving = false) => {
+  if (resetting || (document.hidden && !leaving)) return;
+  try { localStorage.setItem(SAVE, JSON.stringify({ ...JSON.parse(serialize(state)), seen: Date.now() })); } catch { /* ignore */ }
+};
+setInterval(() => save(), 3000);
+addEventListener('pagehide', () => save());
 
 // --- floating joystick
 const joy = $('joy'), knob = $('knob'), input = { x: 0, y: 0 }, R = 50;
@@ -164,11 +168,28 @@ function checkPortal() {
   inPortal = near;
 }
 
+// --- idle money
+const welcome = $('welcome');
+function welcomeBack(since: number) {
+  const got = collectOffline(state, (Date.now() - since) / 1000);
+  if (!got.coins) return;
+  // Add to anything already on screen that hasn't been dismissed.
+  const coins = got.coins + (welcome.hidden ? 0 : Number(welcome.dataset.coins));
+  welcome.dataset.coins = String(coins);
+  const h = Math.floor(got.seconds / 3600), m = Math.floor((got.seconds % 3600) / 60);
+  $('awayTime').textContent = h ? `${h}h ${m}m` : `${m}m`;
+  $('awayCoins').textContent = '🪙 ' + short(coins);
+  $('awayCap').hidden = got.seconds < CONFIG.offline.maxHours * 3600;
+  release(); welcome.hidden = false; save();
+}
+$('collectBtn').onclick = () => { unlockAudio(); play('unlock'); welcome.hidden = true; };
+if (saved) { try { const seen = JSON.parse(saved).seen; if (seen) welcomeBack(seen); } catch { /* ignore */ } }
+
 const coinsEl = $('coins').querySelector('b')!, tonicsEl = $('tonics').querySelector('b')!;
 let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (menu.hidden && map.hidden && !travelling) {
+  if (menu.hidden && map.hidden && welcome.hidden && !travelling) {
     let x = input.x, y = input.y;
     if (keys.size) { x += +keys.has('ArrowRight') - +keys.has('ArrowLeft'); y += +keys.has('ArrowDown') - +keys.has('ArrowUp'); }
     step(state, { x, y }, dt);
@@ -190,6 +211,11 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); release(); keys.clear(); } last = performance.now(); });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); save(true); release(); keys.clear(); }
+  else if (hiddenAt) { welcomeBack(hiddenAt); hiddenAt = 0; }
+  last = performance.now();
+});
 if (import.meta.env.DEV) Object.assign(window, { game: state, view });
 if (import.meta.env.PROD && 'serviceWorker' in navigator) addEventListener('load', () => void navigator.serviceWorker.register('./sw.js'));

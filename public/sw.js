@@ -1,5 +1,5 @@
 // Network first, so updates show up; cache is the offline fallback.
-const CACHE = 'moonwell-v3';
+const CACHE = 'moonwell-v4';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim();

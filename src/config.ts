@@ -25,6 +25,8 @@ export const CONFIG = {
   hand: { speed: 2.8, cutRadius: 0.85, swingEvery: 0.65 },
   harvester: { speed: 1.9, halfWidth: 1.2 },
   porter: { speed: 4.6, load: 14, loadPerCarry: 3 },
+  // Idle money while the game is closed: a share of normal helper income, for a limited time.
+  offline: { share: 0.5, maxHours: 8, minSeconds: 60 },
   // Income from regions you are not standing in (estimated from your helpers there).
   away: { efficiency: 0.8, handRate: 0.7, harvesterRate: 1.1, buyerRate: 9 },
   business: [

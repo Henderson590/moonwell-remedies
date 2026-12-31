@@ -2,7 +2,7 @@
 import assert from 'node:assert';
 import { CONFIG as C, CROPS, FIELDS, MAP, pickupPoint, type Crop } from '../src/config';
 import { REGIONS } from '../src/regions';
-import { makeState, step, activePads, carried, carryLimit, openCrops, serialize, deserialize, collide, solids, travel, buyRegion, incomeRate, upgradeCost, type State, type Plant } from '../src/sim';
+import { makeState, step, activePads, carried, carryLimit, openCrops, serialize, deserialize, collide, solids, travel, buyRegion, incomeRate, collectOffline, upgradeCost, type State, type Plant } from '../src/sim';
 
 type P = { x: number; z: number };
 // Grid path-finding so the auto-player walks round fences like a person would.
@@ -133,4 +133,15 @@ assert(back.porters.star && back.away.desert.unlocked!.includes('hand:green'));
 assert(travel(back, 'moon') === back, 'travelled somewhere not owned');
 for (let l = 1; l < 20; l++) assert(upgradeCost(l) > upgradeCost(l - 1));
 console.log('meadow earns', Math.round(meadowRate * 60), 'coins/min while away; last upgrade level costs', upgradeCost(19));
+// --- idle money
+const idle = deserialize(serialize(s));
+const rate = idle.owned.reduce((n, id) => n + incomeRate(idle, id), 0);
+idle.coins = 0;
+assert(collectOffline(idle, 30).coins === 0 && collectOffline(idle, NaN).coins === 0 && collectOffline(idle, -500).coins === 0);
+assert(collectOffline(idle, 3600).coins === Math.floor(rate * 3600 * 0.5));
+assert(collectOffline(idle, 3600 * 100).coins === Math.floor(rate * 8 * 3600 * 0.5), 'cap ignored');
+assert(collectOffline(makeState(), 3600).coins === 0, 'earned with no helpers');
+// what a finished meadow with level 8 upgrades earns overnight
+for (const k in idle.levels) (idle.levels as any)[k] = 8;
+idle.coins = 0; console.log('8h away, finished meadow at level 8:', collectOffline(idle, 8 * 3600).coins);
 console.log('all checks passed');
