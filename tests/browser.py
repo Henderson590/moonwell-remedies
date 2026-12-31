@@ -1,28 +1,35 @@
-# Screenshots at phone size: new game, a mid game loaded from an old save, and a late game.
-import json, subprocess, time
+# Phone-sized tour: travel to every region through the real map and loading screen.
+import json, subprocess, time, signal, os
 from playwright.sync_api import sync_playwright
-srv = subprocess.Popen(['npx','vite','--port','5199','--strictPort'], stdout=subprocess.DEVNULL)
+srv = subprocess.Popen(['npx','vite','--port','5199','--strictPort'], stdout=subprocess.DEVNULL, start_new_session=True)
 time.sleep(3)
+crops = ['green','red','gold','blue','violet','orange','pink','frost','star']
+unlocked = ['cashier'] + [f'{k}:{c}' for c in crops for k in ('field','hand','harv','porter')]
+all9 = lambda n: {c: n for c in crops}
+save = {'v':2,'coins':2e12,'unlocked':unlocked,'levels':{'speed':8,'cut':8,'carry':8,'brew':8,'profit':8,'buyers':8,'grow':8,'pspeed':8,'pload':8},'px':-2,'pz':1}
 try:
   with sync_playwright() as p:
     b = p.chromium.launch(args=['--use-gl=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])
     errs=[]
-    def page(save=None):
-      c = b.new_context(viewport={'width':390,'height':844}, device_scale_factor=2, has_touch=True, is_mobile=True)
-      if save: c.add_init_script(f"if(!sessionStorage.x){{localStorage.setItem('moonwell-save',{json.dumps(json.dumps(save))});sessionStorage.x=1}}")
-      pg = c.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: m.type=='error' and errs.append(m.text))
-      pg.goto('http://localhost:5199/'); pg.wait_for_timeout(4000); return pg
-    pg = page(); pg.screenshot(path='/tmp/a.png')
-    pg = page({'v':1,'coins':430,'tray':90,'unlocked':['hand','harvester','pepper'],'levels':{'speed':0,'cut':0,'carry':0,'brew':0},'out':{'green':20,'red':9},'rack':{'green':120},'crates':{'green':14,'red':5},'px':-1,'pz':2})
-    pg.screenshot(path='/tmp/b.png')
-    pg.evaluate("""()=>{const s=game; s.unlocked=['cashier'];
-      for(const c of ['green','red','gold','blue','violet','orange','pink','frost','star']){ if(c!=='green') s.unlocked.push('field:'+c); s.unlocked.push('hand:'+c,'harv:'+c,'porter:'+c); s.rack[c]=150; s.out[c]=15; s.crates[c]=12; }
-      s.coins=123456; s.carry.blue=8; s.carry.star=6; s.player.x=0; s.player.z=-18.5; s.timers.pad=0;
-      for(const c in s.plants){} }""")
-    pg.keyboard.press('Shift')
-    pg.evaluate("""()=>{ for (const c of ['green','red','gold','blue','violet','orange','pink','frost','star']) { const f=game.plants[c][0]; game.hands[c] ??= {x:f.x,z:f.z,dx:1,dz:0,moving:false,t:0,target:null}; game.harvesters[c] ??= {x:f.x+1,z:f.z+1,dx:1,dz:0,moving:true,dir:1}; game.porters[c] ??= {x:0,z:3.7,dx:0,dz:-1,moving:false,load:{green:0,red:0,gold:0,blue:0,violet:0,orange:0,pink:0,frost:0,star:0},job:'bring',crop:c,t:0,path:[]}; } }""")
-    pg.wait_for_timeout(6000); pg.screenshot(path='/tmp/c.png')
-    pg.evaluate("()=>{game.player.x=9;game.player.z=-37}"); pg.wait_for_timeout(4000); pg.screenshot(path='/tmp/d.png')
-    print('draw calls / triangles:', pg.evaluate("[view.info().calls, view.info().triangles]"))
+    c = b.new_context(viewport={'width':390,'height':844}, device_scale_factor=1, has_touch=True, is_mobile=True)
+    c.add_init_script(f"if(!sessionStorage.x){{localStorage.setItem('moonwell-save',{json.dumps(json.dumps(save))});sessionStorage.x=1}}")
+    pg = c.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: m.type=='error' and errs.append(m.text))
+    pg.goto('http://localhost:5199/'); pg.wait_for_timeout(3000); pg.screenshot(path='/tmp/r_meadow.png')
+    pg.tap('#mapBtn'); pg.wait_for_timeout(500); pg.screenshot(path='/tmp/map.png')
+    for i, rid in enumerate(['desert','tropics','ocean','ember','sky','crystal','moon']):
+      if not pg.is_visible('#map'): pg.tap('#mapBtn')
+      pg.locator('.place').nth(i+1).tap()
+      if i == 0: pg.wait_for_timeout(500); pg.screenshot(path='/tmp/loading.png')
+      pg.wait_for_selector('#loading', state='hidden', timeout=30000)
+      pg.evaluate("""()=>{const s=game; for(const k of ['red','gold']) s.unlocked.push('field:'+k); s.unlocked.push('hand:green','harv:green','porter:green'); s.out.green=18; s.out.red=9; s.crates.green=14; s.player.x=-2; s.player.z=1.5}""")
+      pg.wait_for_timeout(3500); pg.screenshot(path=f'/tmp/r_{rid}.png')
+    # walking into the portal opens the map; going home restores the meadow
+    pg.evaluate("()=>{game.player.x=-7.6; game.player.z=7}"); pg.wait_for_timeout(800)
+    print('portal opens map:', pg.is_visible('#map'))
+    pg.screenshot(path='/tmp/map2.png')
+    pg.locator('.place').nth(0).scroll_into_view_if_needed(); pg.locator('.place').nth(0).tap(); pg.wait_for_selector('#loading', state='hidden', timeout=30000); pg.wait_for_timeout(1000)
+    print('home again:', pg.evaluate("[game.region, game.unlocked.length, Object.keys(game.porters).length, game.owned.length]"))
+    pg.reload(); pg.wait_for_timeout(3000)
+    print('after reload:', pg.evaluate("[game.region, game.owned.length, Object.keys(game.away).length]"))
     print('errors', errs)
-finally: srv.terminate()
+finally: os.killpg(srv.pid, signal.SIGTERM)

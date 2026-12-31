@@ -1,5 +1,6 @@
 // Pure game rules: no DOM, no rendering, so it can be tested headless.
 import { CONFIG as C, CROPS, FIELDS, MAP, perCrop, pickupPoint, type Crop, type Rect, type UpgradeId } from './config';
+import { REGIONS, fieldsOf, regionById } from './regions';
 
 export type Plant = { x: number; z: number; crop: Crop; regrow: number };
 export type Customer = { id: number; x: number; z: number; crop: Crop; want: number; got: number; served: boolean; wait: number; hue: number };
@@ -18,7 +19,11 @@ export type Ev =
 const zero = () => perCrop(() => 0);
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
 
-export function makeState() {
+// Everything that belongs to one region. Coins and upgrades are shared by all of them.
+const REGION_KEYS = ['tray', 'carry', 'rack', 'out', 'crates', 'unlocked', 'paid', 'served', 'delivered'] as const;
+export type RegionSave = Partial<{ tray: number; carry: Record<Crop, number>; rack: Record<Crop, number>; out: Record<Crop, number>; crates: Record<Crop, number>; unlocked: string[]; paid: Record<string, number>; served: number; delivered: boolean }>;
+
+export function makeState(region = 'meadow') {
   const plants = perCrop<Plant[]>(crop => {
     const f = MAP.fields[crop], s = C.plants.spacing, list: Plant[] = [];
     for (let x = f.x0 + s / 2 + 0.1; x < f.x1 - 0.2; x += s)
@@ -26,6 +31,7 @@ export function makeState() {
     return list;
   });
   return {
+    region, owned: ['meadow'] as string[], away: {} as Record<string, RegionSave>, awayBank: 0,
     time: 0, coins: 0, tray: 0,
     player: { x: 0, z: 0.4, dx: 0, dz: -1, moving: false } as Actor,
     carry: zero(), rack: zero(), out: zero(), crates: zero(), brewT: zero(),
@@ -52,11 +58,15 @@ export const carryLimit = (s: State) => C.player.carryLimit + s.levels.carry * s
 export const cutRadius = (s: State) => C.player.cutRadius + s.levels.cut * step_('cut');
 export const moveSpeed = (s: State) => C.player.speed * (1 + s.levels.speed * step_('speed'));
 export const brewTime = (s: State) => C.brew.time / (1 + s.levels.brew * step_('brew'));
-export const price = (s: State, c: Crop) => Math.round(FIELDS[c].price * (1 + s.levels.profit * step_('profit')));
+export const info = (s: State, c: Crop) => fieldsOf(s.region)[c];
+export const price = (s: State, c: Crop) => Math.round(info(s, c).price * (1 + s.levels.profit * step_('profit')));
 // How fast customers arrive, step up and load their baskets.
 export const buyerPace = (s: State) => 1 + s.levels.buyers * step_('buyers');
 export const growRate = (s: State) => 1 + s.levels.grow * step_('grow');
-export const upgradeCost = (level: number) => Math.round(C.upgrades.base * C.upgrades.growth ** level);
+export const upgradeCost = (level: number) => {
+  const u = C.upgrades;
+  return Math.round(u.base * u.growth ** Math.min(level, u.softAfter) * u.softGrowth ** Math.max(0, level - u.softAfter));
+};
 // The player's Speed and Carry upgrades help porters too; the porter upgrades stack on top.
 export const porterLoad = (s: State) => C.porter.load + s.levels.carry * C.porter.loadPerCarry + s.levels.pload * step_('pload');
 export const porterSpeed = (s: State) => C.porter.speed * (1 + s.levels.speed * step_('speed') + s.levels.pspeed * step_('pspeed'));
@@ -70,7 +80,7 @@ export function activePads(s: State): Pad[] {
     pads.push({ key, x: at.x, z: at.z, cost, paid: s.paid[key] ?? 0, icon, name, level });
   const nextField = CROPS.find(c => !cropOpen(s, c));
   for (const c of CROPS) {
-    const f = FIELDS[c], at = MAP.fieldPad[c];
+    const f = info(s, c), at = MAP.fieldPad[c];
     if (c === nextField) add('field:' + c, at, f.gate, f.icon, f.name + ' field');
     if (!cropOpen(s, c)) continue;
     if (!has(s, 'hand:' + c)) add('hand:' + c, at, f.hand, '🧑‍🌾', f.name + ' hand');
@@ -215,6 +225,7 @@ export function step(s: State, input: { x: number; y: number }, dt: number) {
 
   stepPads(s);
   stepHelpers(s, dt);
+  stepAway(s, dt);
 }
 
 const stocked = (s: State) => CROPS.filter(c => s.crates[c] > 0);
@@ -360,30 +371,89 @@ function stepPorter(s: State, r: Porter, dt: number) {
   } else { r.job = 'fetch'; r.path = porterRoute(c, false); }
 }
 
+// --- other regions keep earning
+/** Estimated coins per second a region makes on its own: needs helpers to harvest and porters to deliver. */
+export function incomeRate(s: State, id: string) {
+  const unlocked = id === s.region ? s.unlocked : s.away[id]?.unlocked ?? [], a = C.away;
+  const profit = 1 + s.levels.profit * step_('profit');
+  let tonics = 0, coins = 0;
+  for (const c of CROPS) {
+    if ((c !== 'green' && !unlocked.includes('field:' + c)) || !unlocked.includes('porter:' + c)) continue;
+    const helpers = (unlocked.includes('hand:' + c) ? a.handRate : 0) + (unlocked.includes('harv:' + c) ? a.harvesterRate : 0);
+    const rate = Math.min(helpers * growRate(s), 1 / brewTime(s));
+    tonics += rate; coins += rate * fieldsOf(id)[c].price * profit;
+  }
+  const limit = a.buyerRate * buyerPace(s); // customers can only buy so fast
+  return coins * a.efficiency * (tonics > limit ? limit / tonics : 1);
+}
+export const awayIncome = (s: State) => s.owned.reduce((n, id) => n + (id === s.region ? 0 : incomeRate(s, id)), 0);
+
+function stepAway(s: State, dt: number) {
+  s.awayBank += awayIncome(s) * dt;
+  const whole = Math.floor(s.awayBank);
+  s.coins += whole; s.awayBank -= whole;
+}
+
+// --- travelling
+const pick = (s: State): RegionSave => {
+  const out = JSON.parse(JSON.stringify(Object.fromEntries(REGION_KEYS.map(k => [k, s[k]])))) as RegionSave;
+  // Whatever porters were holding goes back onto the counter.
+  for (const r of Object.values(s.porters)) for (const c of CROPS) out.crates![c] += r.load[c];
+  return out;
+};
+function put(s: State, d: RegionSave) {
+  for (const k of REGION_KEYS) {
+    if (d[k] === undefined) continue;
+    // Merge objects so crops added since the save start at zero.
+    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) Object.assign((s as any)[k], d[k]);
+    else (s as any)[k] = d[k];
+  }
+}
+export function canBuyRegion(s: State, id: string) {
+  const i = REGIONS.findIndex(r => r.id === id);
+  return i > 0 && !s.owned.includes(id) && s.owned.includes(REGIONS[i - 1].id) && s.coins >= REGIONS[i].fee;
+}
+export function buyRegion(s: State, id: string) {
+  if (!canBuyRegion(s, id)) return false;
+  s.coins -= regionById(id).fee; s.owned.push(id);
+  return true;
+}
+/** Returns the state for the region you arrive in. */
+export function travel(s: State, id: string): State {
+  if (id === s.region || !s.owned.includes(id)) return s;
+  const n = makeState(id);
+  n.time = s.time; n.coins = s.coins + s.tray; n.awayBank = s.awayBank;
+  n.levels = { ...s.levels }; n.owned = [...s.owned];
+  n.away = { ...s.away, [s.region]: { ...pick(s), tray: 0 } };
+  if (n.away[id]) { put(n, n.away[id]); delete n.away[id]; }
+  // The cashier travels with you.
+  if (has(s, 'cashier') && !has(n, 'cashier')) n.unlocked.push('cashier');
+  spawnHelpers(n);
+  return n;
+}
+
 // --- save / load
-const KEYS = ['time', 'coins', 'tray', 'carry', 'rack', 'out', 'crates', 'unlocked', 'paid', 'levels', 'served', 'delivered'] as const;
 const OLD_IDS: Record<string, string> = { hand: 'hand:green', harvester: 'harv:green', pepper: 'field:red', garlic: 'field:gold', porter: 'porter:green', porter2: 'porter:red', porter3: 'porter:gold' };
-export const serialize = (s: State) => JSON.stringify({ v: 2, ...Object.fromEntries(KEYS.map(k => [k, s[k]])), porterLoads: Object.values(s.porters).map(r => r.load), px: s.player.x, pz: s.player.z });
+export const serialize = (s: State) => JSON.stringify({ v: 3, time: s.time, coins: s.coins, levels: s.levels, region: s.region, owned: s.owned, away: s.away, here: pick(s), px: s.player.x, pz: s.player.z });
 export function deserialize(text: string | null): State {
-  const s = makeState();
-  if (!text) return s;
+  if (!text) return makeState();
   try {
     const d = JSON.parse(text);
-    if (d.v !== 1 && d.v !== 2) return s;
-    for (const k of KEYS) {
-      if (d[k] === undefined) continue;
-      // Merge objects so crops added since the save start at zero.
-      if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) Object.assign((s as any)[k], d[k]);
-      else (s as any)[k] = d[k];
+    if (![1, 2, 3].includes(d.v)) return makeState();
+    const s = makeState(d.v === 3 ? d.region : 'meadow');
+    s.time = d.time ?? 0; s.coins = d.coins ?? 0;
+    Object.assign(s.levels, d.levels);
+    if (d.v === 3) { s.owned = d.owned ?? ['meadow']; s.away = d.away ?? {}; put(s, d.here ?? {}); }
+    else { // saves from before there were regions
+      put(s, d);
+      s.unlocked = s.unlocked.map(id => OLD_IDS[id] ?? id);
+      // Half-paid shared porters are refunded, since porter prices changed.
+      for (const k of ['porter', 'porter2', 'porter3']) if (s.paid[k]) { s.coins += s.paid[k]; delete s.paid[k]; }
+      s.paid = Object.fromEntries(Object.entries(s.paid).map(([k, v]) => [OLD_IDS[k] ?? k, v]));
+      for (const load of d.porterLoads ?? (d.porterLoad ? [d.porterLoad] : [])) for (const c of CROPS) s.crates[c] += load[c] ?? 0;
     }
-    s.unlocked = s.unlocked.map(id => OLD_IDS[id] ?? id);
-    // Half-paid shared porters are refunded, since porter prices changed.
-    for (const k of ['porter', 'porter2', 'porter3']) if (s.paid[k]) { s.coins += s.paid[k]; delete s.paid[k]; }
-    s.paid = Object.fromEntries(Object.entries(s.paid).map(([k, v]) => [OLD_IDS[k] ?? k, v]));
-    // Whatever porters were holding goes back onto the counter.
-    for (const load of d.porterLoads ?? (d.porterLoad ? [d.porterLoad] : [])) for (const c of CROPS) s.crates[c] += load[c] ?? 0;
     if (Number.isFinite(d.px) && Number.isFinite(d.pz)) { s.player.x = d.px; s.player.z = d.pz; collide(s.player, C.player.radius, solids(s)); }
     spawnHelpers(s);
+    return s;
   } catch { return makeState(); }
-  return s;
 }

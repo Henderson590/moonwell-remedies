@@ -1,7 +1,8 @@
 // A simple auto-player: checks every item is purchasable and reports timing.
 import assert from 'node:assert';
 import { CONFIG as C, CROPS, FIELDS, MAP, pickupPoint, type Crop } from '../src/config';
-import { makeState, step, activePads, carried, carryLimit, openCrops, serialize, deserialize, collide, solids, type State, type Plant } from '../src/sim';
+import { REGIONS } from '../src/regions';
+import { makeState, step, activePads, carried, carryLimit, openCrops, serialize, deserialize, collide, solids, travel, buyRegion, incomeRate, upgradeCost, type State, type Plant } from '../src/sim';
 
 type P = { x: number; z: number };
 // Grid path-finding so the auto-player walks round fences like a person would.
@@ -63,7 +64,7 @@ function decide(s: State): P {
 let rs = 42; Math.random = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
 let s = makeState();
 const times: Record<string, number> = {};
-const dt = 1 / 30, LIMIT = 3600 * 8;
+const dt = 1 / 30, LIMIT = 3600 * 30;
 while (s.time < LIMIT && activePads(s).length) {
   const goal = decide(s), w = route(s, s.player, goal);
   const dx = w.x - s.player.x, dz = w.z - s.player.z, d = Math.hypot(dx, dz);
@@ -110,4 +111,26 @@ for (let i = 0; i < 30 * 600; i++) {
 const f = MAP.fields.green, q = { x: f.x0 - 1, z: -10 };
 for (let i = 0; i < 200; i++) { q.x += 0.1; collide(q, C.player.radius, solids(s)); }
 assert(q.x < f.x0, 'walked through fence');
+// --- regions
+const home = deserialize(serialize(s));
+home.coins = 0;
+assert(!buyRegion(home, 'desert'), 'bought a region without the coins');
+home.coins = 1e12;
+assert(!buyRegion(home, 'ocean'), 'skipped a region');
+assert(buyRegion(home, 'desert') && home.coins === 1e12 - REGIONS[1].fee);
+let d = travel(home, 'desert');
+assert(d.region === 'desert' && d.unlocked.join() === 'cashier' && d.levels.speed === home.levels.speed && activePads(d).some(p => p.key === 'hand:green'));
+const meadowRate = incomeRate(d, 'meadow'), before = d.coins;
+assert(meadowRate > 0);
+for (let i = 0; i < 300; i++) step(d, { x: 0, y: 0 }, 0.1);
+assert(Math.abs(d.coins - before - meadowRate * 30) <= meadowRate * 0.2 + 2, 'away income wrong');
+d.unlocked.push('hand:green');
+const again = deserialize(serialize(d));
+assert(again.region === 'desert' && again.unlocked.includes('hand:green') && again.away.meadow.unlocked!.length === home.unlocked.length);
+const back = travel(again, 'meadow');
+assert.deepStrictEqual([...back.unlocked].sort(), [...home.unlocked].sort());
+assert(back.porters.star && back.away.desert.unlocked!.includes('hand:green'));
+assert(travel(back, 'moon') === back, 'travelled somewhere not owned');
+for (let l = 1; l < 20; l++) assert(upgradeCost(l) > upgradeCost(l - 1));
+console.log('meadow earns', Math.round(meadowRate * 60), 'coins/min while away; last upgrade level costs', upgradeCost(19));
 console.log('all checks passed');

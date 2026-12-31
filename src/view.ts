@@ -1,24 +1,39 @@
 import * as THREE from 'three';
-import { CONFIG as C, CROPS, FIELDS, MAP, perCrop, pickupPoint, type Crop } from './config';
+import { CONFIG as C, CROPS, MAP, perCrop, pickupPoint, type Crop } from './config';
+import { fieldsOf, regionById } from './regions';
 import { activePads, carried, carryLimit, cropOpen, crateX, has, type State, type Actor, type Ev } from './sim';
 import { buildScenery } from './scenery';
 import * as M from './models';
 
 type V = { x: number; z: number };
-export const short = (n: number) => n < 10000 ? String(n) : n < 1e6 ? +(n / 1000).toFixed(1) + 'K' : +(n / 1e6).toFixed(2) + 'M';
+export const short = (n: number) => {
+  n = Math.floor(n);
+  if (n < 10000) return String(n);
+  for (const [size, unit, places] of [[1e12, 'T', 2], [1e9, 'B', 2], [1e6, 'M', 2], [1e3, 'K', 1]] as const) if (n >= size) return +(n / size).toFixed(places) + unit;
+  return String(n);
+};
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
-export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: State) {
+export const PORTAL = { x: -7.6, z: 7 };
+
+export function makeRenderer(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  return renderer;
+}
+
+/** Builds the 3D world for the region in `state`. Call dispose() before building another. */
+export function makeView(renderer: THREE.WebGLRenderer, ui: HTMLElement, state: State) {
+  const region = regionById(state.region), theme = region.theme, FIELDS = fieldsOf(state.region);
+  const tonic = (c: Crop) => M.tonic(FIELDS[c].color);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xa8dc86);
-  scene.fog = new THREE.Fog(0xa8dc86, 30, 55);
+  scene.background = new THREE.Color(theme.sky);
+  scene.fog = new THREE.Fog(theme.sky, 30, 55);
   const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 90);
-  scene.add(new THREE.HemisphereLight(0xdcefff, 0x7a9a58, 1.7));
-  const sun = new THREE.DirectionalLight(0xffe6b8, 2.1);
+  scene.add(new THREE.HemisphereLight(theme.hemiSky, theme.hemiGround, 1.7));
+  const sun = new THREE.DirectionalLight(theme.sunColor, theme.sunPower);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1536, 1536);
   sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03;
@@ -29,7 +44,23 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     const p = add(new THREE.Mesh(new THREE.PlaneGeometry(w, d), M.mat(color)), x, y, z);
     p.rotation.x = -Math.PI / 2; p.receiveShadow = true; return p;
   };
-  const { gates } = buildScenery(scene);
+  const { gates } = buildScenery(scene, region);
+
+  // the portal to other regions
+  flat(3.2, 1.9, 0xd8cfee, PORTAL.x, PORTAL.z + 0.35, 0.03);
+  const gateway = add(new THREE.Group(), PORTAL.x, 0, PORTAL.z);
+  // a standing arch of separate stones, so it reads as a doorway
+  for (const s of [-1, 1]) {
+    gateway.add(M.mesh(M.soft(0.46, 1.5, 0.46, 0.1), 0x5a4a8a, s * 1.05, 0.75, 0), M.mesh(M.soft(0.62, 0.2, 0.62, 0.06), 0xffd86a, s * 1.05, 0.12, 0));
+    gateway.add(M.mesh(M.lump(0.2), 0x9fe8ff, s * 1.05, 2.0, 0.28, false, 0.9));
+  }
+  for (let i = 0; i <= 8; i++) {
+    const a = (i / 8) * Math.PI, stone = M.mesh(M.soft(0.46, 0.46, 0.46, 0.1), i % 2 ? 0x7a68b0 : 0x5a4a8a, Math.cos(a) * 1.05, 1.55 + Math.sin(a) * 1.05, 0);
+    stone.rotation.z = a; gateway.add(stone);
+  }
+  gateway.add(M.mesh(M.soft(1.7, 1.55, 0.06, 0.02), 0x7a4fe8, 0, 0.8, -0.05, false, 0.75), M.mesh(M.cyl(0.85, 0.85, 0.06, 28).clone().rotateX(Math.PI / 2), 0x7a4fe8, 0, 1.55, -0.05, false, 0.75));
+  const swirl = new THREE.Group(); swirl.position.y = 1.45; gateway.add(swirl);
+  for (let i = 0; i < 9; i++) swirl.add(M.mesh(M.ball(0.09 + i * 0.008, 8), i % 2 ? 0x9fe8ff : 0xffffff, Math.cos(i * 1.4) * (0.1 + i * 0.075), Math.sin(i * 1.4) * (0.1 + i * 0.075), 0.06, false, 1));
 
   // --- crops, swaying in the breeze
   const wind = { value: 0 };
@@ -44,7 +75,7 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
   const dummy = new THREE.Object3D();
   const plantSets = CROPS.map(crop => {
     const list = state.plants[crop];
-    const im = new THREE.InstancedMesh(M.plantGeometry(crop), plantMat, list.length);
+    const im = new THREE.InstancedMesh(M.plantGeometry(FIELDS[crop].shape, FIELDS[crop].color, FIELDS[crop].accent), plantMat, list.length);
     im.receiveShadow = true; scene.add(im);
     list.forEach((p, i) => { dummy.position.set(p.x, 0, p.z); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); });
     im.computeBoundingSphere();
@@ -69,13 +100,13 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
 
   // --- stations
   const cauldrons = CROPS.map(c => {
-    const k = MAP.cauldron[c], g = add(M.cauldron(c), k.x, 0, k.z), extras = new THREE.Group();
+    const k = MAP.cauldron[c], g = add(M.cauldron(FIELDS[c].color), k.x, 0, k.z), extras = new THREE.Group();
     scene.add(extras);
     const put = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number) => { o.position.set(x, y, z); extras.add(o); return o; };
     const pick = pickupPoint(c);
     const ring = put(M.mesh(M.torus(0.72, 0.06).clone().rotateX(Math.PI / 2), 0xfff1b8, 0, 0, 0, false, 0.4), pick.x, 0.05, pick.z);
-    const mark = put(M.tonic(c), pick.x, 0.3, pick.z);
-    const stack = Array.from({ length: 18 }, (_, i) => put(M.tonic(c), k.x + 1.12 + (i % 3) * 0.33, 0.5 + Math.floor(i / 6) * 0.31, k.z - 0.2 + (Math.floor(i / 3) % 2) * 0.36));
+    const mark = put(tonic(c), pick.x, 0.3, pick.z);
+    const stack = Array.from({ length: 18 }, (_, i) => put(tonic(c), k.x + 1.12 + (i % 3) * 0.33, 0.5 + Math.floor(i / 6) * 0.31, k.z - 0.2 + (Math.floor(i / 3) % 2) * 0.36));
     const herbs = Array.from({ length: 12 }, (_, i) => put(M.mesh(M.lump(0.16), FIELDS[c].color, 0, 0, 0, false), k.x - 1.83 + (i % 4) * 0.25, 0.7 + Math.floor(i / 8) * 0.2, k.z - 0.2 + (Math.floor(i / 4) % 2) * 0.36));
     return { g, extras, ring, mark, stack, herbs };
   });
@@ -90,7 +121,7 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     const put = <T extends THREE.Object3D>(o: T, px: number, y: number, z: number) => { o.position.set(px, y, z); g.add(o); return o; };
     put(M.mesh(M.soft(0.74, 0.18, 0.9, 0.05), 0x8a5a36), x, 1.07, k.z);
     put(M.mesh(M.soft(0.6, 0.1, 0.06, 0.02), FIELDS[c].color), x, 1.08, k.z + 0.47);
-    const bottles = Array.from({ length: 16 }, (_, i) => put(M.tonic(c), x - 0.16 + (i % 2) * 0.32, 1.27 + Math.floor(i / 4) * 0.27, k.z - 0.19 + (Math.floor(i / 2) % 2) * 0.38));
+    const bottles = Array.from({ length: 16 }, (_, i) => put(tonic(c), x - 0.16 + (i % 2) * 0.32, 1.27 + Math.floor(i / 4) * 0.27, k.z - 0.19 + (Math.floor(i / 2) % 2) * 0.38));
     return { g, bottles };
   });
   const D = MAP.deposit;
@@ -113,12 +144,18 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
   const head = M.mesh(M.cone(0.45, 0.6, 4), 0xffd23f, 0, 0, 0, false, 0.5); head.rotation.x = Math.PI;
   arrow.add(head, M.mesh(M.soft(0.26, 0.5, 0.26), 0xffd23f, 0, 0.5, 0, false, 0.5)); add(arrow);
 
-  // butterflies that keep the meadow alive
+  // small things drifting by: butterflies, snow, bubbles, embers and so on
+  const air = theme.ambient, fluttery = air === 'butterflies';
   const wing = new THREE.CircleGeometry(0.13, 8).translate(0.13, 0, 0).rotateX(-Math.PI / 2);
-  const flies = [0xffffff, 0xffd23f, 0xff9ec4, 0x9fe8ff, 0xffffff, 0xffa25a].map(color => {
-    const g = add(new THREE.Group()), m = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
-    const l = new THREE.Mesh(wing, m), r = new THREE.Mesh(wing, m); r.scale.x = -1; g.add(l, r);
-    return { g, l, r, x: (Math.random() - 0.5) * 12, z: (Math.random() - 0.5) * 16, p: Math.random() * 9 };
+  const speck = { butterflies: wing, sand: M.box(0.16, 0.03, 0.03), snow: M.ball(0.055, 6), bubbles: M.ball(0.11, 8), embers: M.box(0.07, 0.07, 0.07), sparkles: M.lump(0.07), motes: M.lump(0.065), stars: M.lump(0.05) }[air];
+  const tints = { butterflies: [0xffffff, 0xffd23f, 0xff9ec4, 0x9fe8ff, 0xffa25a], sand: [0xfff0c0, 0xe8c880], snow: [0xffffff], bubbles: [0xcff6ff], embers: [0xff8a2a, 0xffd23f, 0xff4a2a], sparkles: [0xfff2a0, 0xffffff], motes: [0x7fffe0, 0xff8ae8, 0xc8a8ff], stars: [0xffffff, 0x9fd8ff, 0xffe9a0] }[air];
+  const rise = { butterflies: 0, sand: 0, snow: -0.7, bubbles: 0.8, embers: 0.9, sparkles: 0.25, motes: 0.15, stars: 0.05 }[air];
+  const flyMats = tints.map(color => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: air === 'bubbles', opacity: air === 'bubbles' ? 0.45 : 1 }));
+  const flies = Array.from({ length: fluttery ? 6 : 46 }, (_, i) => {
+    const g = add(new THREE.Group()), m = flyMats[i % flyMats.length];
+    const l = new THREE.Mesh(speck, m), r = fluttery ? new THREE.Mesh(speck, m) : null;
+    g.add(l); if (r) { r.scale.x = -1; g.add(r); }
+    return { g, l, r, x: (Math.random() - 0.5) * 16, y: Math.random() * 4, z: (Math.random() - 0.5) * 22, p: Math.random() * 9 };
   });
   const puffs = Array.from({ length: 27 }, () => add(new THREE.Mesh(M.ball(0.16, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }))));
 
@@ -128,7 +165,7 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     const key = CROPS.map(c => counts[c]).join();
     if (group.userData.key === key) return;
     group.userData.key = key; group.clear();
-    for (const c of CROPS) for (let i = 0; i < counts[c] && group.children.length < 60; i++) group.add(M.tonic(c));
+    for (const c of CROPS) for (let i = 0; i < counts[c] && group.children.length < 60; i++) group.add(tonic(c));
   }
   function layStack(group: THREE.Group, a: Actor, t: number, cols: number, back: number, rise: number) {
     group.children.forEach((o, i) => {
@@ -200,7 +237,7 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     const visible = (p: V) => Math.abs(p.x - state.player.x) < 12 && Math.abs(p.z - state.player.z) < 17;
     if (ev.type === 'fly') {
       if (flying.length > 50 || (!visible(ev.from) && !visible(ev.to))) return;
-      const o = ev.item === 'coin' ? M.coin() : M.tonic(ev.item); scene.add(o);
+      const o = ev.item === 'coin' ? M.coin() : tonic(ev.item); scene.add(o);
       // live objects are kept by reference so items home in on a moving carrier
       flying.push({ o, from: { x: ev.from.x, z: ev.from.z }, to: ev.to, fromY: ev.fromY, toY: ev.toY, t: 0 });
     } else if (ev.type === 'swing') {
@@ -328,8 +365,7 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
       alive.add(c.id);
       let g = villagers.get(c.id);
       if (!g) {
-        const col = new THREE.Color().setHSL(c.hue, 0.6, 0.62).getHex();
-        g = add(M.person(col, c.id % 3 === 0 ? { hat: 0xd9a860 } : { hair: [0x6b4226, 0xe8b85a, 0x2f2a28, 0xc9603a][c.id % 4], apron: c.id % 3 === 1 ? 0xfff1cf : undefined }), c.x, 0, c.z);
+        g = add(M.customer(theme.customers, c.id, c.hue), c.x, 0, c.z);
         g.rotation.y = Math.PI; villagers.set(c.id, g);
       }
       const walking = c.served || Math.abs(g.position.z - c.z) > 0.01;
@@ -349,11 +385,20 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     for (const f of flies) {
       // wrap around the player so there are always a few nearby
       f.x = ((f.x - look.x + 9) % 18 + 18) % 18 - 9 + look.x; f.z = ((f.z - look.z + 12) % 24 + 24) % 24 - 12 + look.z;
-      const dir = Math.sin(clock * 0.5 + f.p) * 3;
-      f.x += Math.cos(dir) * dt * 0.8; f.z += Math.sin(dir) * dt * 0.8;
-      f.g.position.set(f.x, 1.5 + Math.sin(clock * 2 + f.p) * 0.3, f.z); f.g.rotation.y = -dir + Math.PI / 2;
-      f.l.rotation.z = Math.sin(clock * 16 + f.p) * 0.9; f.r.rotation.z = -f.l.rotation.z;
+      if (f.r) {
+        const dir = Math.sin(clock * 0.5 + f.p) * 3;
+        f.x += Math.cos(dir) * dt * 0.8; f.z += Math.sin(dir) * dt * 0.8;
+        f.g.position.set(f.x, 1.5 + Math.sin(clock * 2 + f.p) * 0.3, f.z); f.g.rotation.y = -dir + Math.PI / 2;
+        f.l.rotation.z = Math.sin(clock * 16 + f.p) * 0.9; f.r.rotation.z = -f.l.rotation.z;
+      } else {
+        f.y = (((f.y + rise * dt) % 4) + 4) % 4;
+        if (air === 'sand') f.x += dt * 3.5;
+        f.g.position.set(f.x + Math.sin(clock + f.p) * 0.3, 0.3 + f.y, f.z);
+        f.g.scale.setScalar(air === 'sparkles' || air === 'stars' || air === 'motes' ? 0.5 + Math.abs(Math.sin(clock * 2 + f.p)) : 1);
+      }
     }
+    swirl.rotation.z = -clock * 1.6;
+    tag('portal', 'label', '🗺️ Portal', PORTAL.x, 3.1, PORTAL.z - 1);
     ringT = Math.max(0, ringT - dt);
     (swingRing.material as THREE.MeshBasicMaterial).opacity = ringT * 3;
     swingRing.scale.setScalar(ringR * (1.05 - ringT));
@@ -376,5 +421,17 @@ export function makeView(canvas: HTMLCanvasElement, ui: HTMLElement, state: Stat
     for (const [id, el] of tags) if (!used.has(id)) { el.remove(); tags.delete(id); }
     renderer.render(scene, camera);
   }
-  return { render, handle, info: () => renderer.info.render };
+  function dispose() {
+    removeEventListener('resize', resize);
+    ui.replaceChildren(); tags.clear();
+    scene.traverse(o => {
+      const m = o as THREE.Mesh;
+      // Geometry is re-uploaded on demand if another region reuses it.
+      m.geometry?.dispose();
+      const mat = m.material as (THREE.Material & { map?: THREE.Texture }) | undefined;
+      if (mat?.map) { mat.map.dispose(); mat.dispose(); }
+    });
+    flyMats.forEach(m => m.dispose()); plantMat.dispose(); sun.dispose();
+  }
+  return { render, handle, dispose, info: () => renderer.info.render };
 }

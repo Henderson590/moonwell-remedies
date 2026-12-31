@@ -25,11 +25,13 @@ export const CONFIG = {
   hand: { speed: 2.8, cutRadius: 0.85, swingEvery: 0.65 },
   harvester: { speed: 1.9, halfWidth: 1.2 },
   porter: { speed: 4.6, load: 14, loadPerCarry: 3 },
+  // Income from regions you are not standing in (estimated from your helpers there).
+  away: { efficiency: 0.8, handRate: 0.7, harvesterRate: 1.1, buyerRate: 9 },
   business: [
     { id: 'cashier', name: 'Cashier', cost: 12000, icon: '💰', x: -6.6, z: 3.5 },
   ],
   upgrades: {
-    base: 500, growth: 2, maxLevel: 8,
+    base: 500, growth: 2, softAfter: 8, softGrowth: 1.6, maxLevel: 20,
     list: [
       { id: 'pspeed', name: 'Porter speed', icon: '🥾', step: 0.12, x: -9.2, z: 3.4 },
       { id: 'pload', name: 'Porter carry', icon: '📦', step: 6, x: -11.4, z: 3.4 },

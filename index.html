@@ -21,6 +21,20 @@
   <div class="pill small" id="tonics">🧪 <b>0/30</b></div>
 </div>
 <button id="menuBtn" aria-label="Menu">☰</button>
+<button id="mapBtn" aria-label="World map">🗺️</button>
+<div id="map" hidden>
+  <div class="sheet">
+    <header><h2>World Map</h2><button id="mapClose" aria-label="Close map">✕</button></header>
+    <p id="mapNote"></p>
+    <div id="trail"></div>
+  </div>
+</div>
+<div id="loading" hidden>
+  <div id="loadIcon"></div>
+  <h2 id="loadName"></h2>
+  <div class="track"><div id="loadFill"></div></div>
+  <p id="loadTip"></p>
+</div>
 <div id="menu" hidden>
   <div class="card">
     <h2>Moonwell Remedies</h2>
